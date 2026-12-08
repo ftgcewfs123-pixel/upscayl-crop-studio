@@ -15,8 +15,8 @@ import {
 import { getMainWindow } from "../main-window";
 import { modelsPath } from "../utils/get-resource-paths";
 import { savedCustomModelsPath, setStopped, stopped } from "../utils/config-variables";
-import logit from "../utils/logit";
 import { upscaleWithAlpha } from "../utils/alpha-upscale";
+import { exportCroppedFile } from "../utils/export-cropped";
 import type { ImageFormat } from "../types/types";
 
 sharp.cache(false);
@@ -67,29 +67,13 @@ async function writeCropped(
   format: ImageFormat,
   outFile: string,
 ): Promise<string> {
-  const statBefore = await fs.promises.stat(imagePath);
-  const { data, width, height } = await readRGBA(imagePath);
-  const cropped = cropRGBA(data, width, height, selection, { padding });
-  if (!cropped || cropped.width === 0 || cropped.height === 0) {
-    throw new Error("选区为空或完全在图像之外");
-  }
-  await fs.promises.mkdir(path.dirname(outFile), { recursive: true });
-  const pipeline = sharp(Buffer.from(cropped.data), {
-    raw: { width: cropped.width, height: cropped.height, channels: 4 },
-    limitInputPixels: false,
+  return exportCroppedFile({
+    imagePath,
+    selection,
+    padding,
+    format,
+    outFile,
   });
-  if (format === "jpg" || format === "jpeg") {
-    await pipeline.flatten({ background: "#000000" }).jpeg({ quality: 95 }).toFile(outFile);
-  } else if (format === "webp") {
-    await pipeline.webp({ lossless: true }).toFile(outFile);
-  } else {
-    await pipeline.png({ compressionLevel: 9 }).toFile(outFile);
-  }
-  const statAfter = await fs.promises.stat(imagePath);
-  if (statAfter.mtimeMs !== statBefore.mtimeMs || statAfter.size !== statBefore.size) {
-    logit("source image changed during export — this should not happen", imagePath);
-  }
-  return outFile;
 }
 
 async function thumbDataUrl(

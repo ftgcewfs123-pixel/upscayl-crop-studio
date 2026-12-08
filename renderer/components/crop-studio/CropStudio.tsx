@@ -974,7 +974,7 @@ export default function CropStudio() {
               <button
                 className="crop-action"
                 disabled={busy || visible.length === 0}
-                onClick={() => upscaleAssets(visible)}
+                onClick={() => upscaleAssets(assets)}
               >
                 {s.upscaleAll}
               </button>
