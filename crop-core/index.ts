@@ -1,0 +1,71 @@
+/**
+ * Upscayl Crop Studio — crop geometry and alpha helpers.
+ * AGPL-3.0. Based on Upscayl (https://github.com/upscayl/upscayl).
+ * These modules do not change Real-ESRGAN / upscayl-bin parameters.
+ */
+
+export type {
+  Bounds,
+  EllipseSelection,
+  HandleId,
+  MaskSelection,
+  Point,
+  PolygonSelection,
+  RGBAImage,
+  RectSelection,
+  Selection,
+} from "./types";
+
+export {
+  boundsOf,
+  containsPoint,
+  coverageAt,
+  ellipseFromDrag,
+  ellipseHandlePoint,
+  handlePoint,
+  movePolygonNode,
+  normalizedRect,
+  pixelBounds,
+  pointInPolygon,
+  rectFromAnchor,
+  resizeEllipseHandle,
+  resizeRectHandle,
+  simplifyPolygon,
+  translateSelection,
+} from "./geometry";
+
+export {
+  clampZoom,
+  displayScale,
+  fitScale,
+  fitView,
+  imageOrigin,
+  imageToScreen,
+  panBy,
+  screenToImage,
+  zoomAtPoint,
+  MAX_ZOOM,
+  MIN_ZOOM,
+} from "./coords";
+export type { ViewState } from "./coords";
+
+export { cropRGBA, trimTransparent } from "./mask";
+export type { CropOptions } from "./mask";
+
+export { autoSplitAlpha } from "./autosplit";
+export type { AutoSplitOptions } from "./autosplit";
+
+export { bleedRgb } from "./bleed";
+export { hasPartialAlpha, recombineStraightAlpha } from "./alpha";
+
+export {
+  canRedo,
+  canUndo,
+  historyInit,
+  historyPush,
+  historyRedo,
+  historyUndo,
+} from "./history";
+export type { History } from "./history";
+
+export { buildExportName, sanitizePrefix } from "./names";

@@ -1,0 +1,33 @@
+Upscayl Crop Studio
+Copyright (C) 2026 ftgcewfs123-pixel
+
+This program is free software: you can redistribute it and/or modify
+it under the terms of the GNU Affero General Public License as published
+by the Free Software Foundation, either version 3 of the License, or
+(at your option) any later version.
+
+This program is a modified version of Upscayl:
+
+  Upscayl — AI Image Upscaler
+  https://github.com/upscayl/upscayl
+  Copyright (C) Upscayl contributors
+  License: GNU Affero General Public License v3.0
+  Base tag imported into this repository: v2.15.1
+  (commit 5100d8df6a15068c6fd3607d010046c5c9a5ac2b)
+
+Modifications in this fork (summary):
+- Product renamed to “Upscayl 裁切工作室 / Upscayl Crop Studio”.
+- Application id changed to org.upscayl.CropStudio so it installs
+  side-by-side with official Upscayl.
+- New crop studio UI (selection tools, shaped crop, auto-split, export).
+- Alpha-aware upscale path that splits PNG alpha, upscales RGB with the
+  unchanged upscayl-bin arguments, resizes alpha, and recombines.
+- Telemetry (PostHog) is not initialized. No cloud upscaling API is added.
+- Default UI language is Simplified Chinese. English remains available.
+
+The AI models under resources/models/ and the upscayl-bin binaries are the
+ones shipped with Upscayl v2.15.1. Their own licenses (see
+Real-ESRGAN_LICENSE.txt and upstream model notices) still apply. This fork
+does not relicense those models.
+
+The full AGPL-3.0 license text is in the LICENSE file.

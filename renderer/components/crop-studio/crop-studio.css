@@ -1,0 +1,51 @@
+.crop-checker {
+  background-color: #141418;
+  background-image:
+    linear-gradient(45deg, #2c2c34 25%, transparent 25%),
+    linear-gradient(-45deg, #2c2c34 25%, transparent 25%),
+    linear-gradient(45deg, transparent 75%, #2c2c34 75%),
+    linear-gradient(-45deg, transparent 75%, #2c2c34 75%);
+  background-size: 18px 18px;
+  background-position:
+    0 0,
+    0 9px,
+    9px -9px,
+    -9px 0;
+}
+
+.crop-scroll {
+  scrollbar-width: thin;
+  scrollbar-color: #3c3c48 transparent;
+}
+
+.crop-field {
+  width: 100%;
+  border-radius: 6px;
+  border: 1px solid #34343e;
+  background: #121216;
+  color: #eeeef2;
+  padding: 6px 8px;
+  font-size: 12px;
+  outline: none;
+}
+
+.crop-field:focus {
+  border-color: #4c8dff;
+}
+
+.crop-action {
+  width: 100%;
+  border-radius: 8px;
+  background: #2a3344;
+  padding: 8px 10px;
+  text-align: left;
+  font-size: 12px;
+}
+
+.crop-action:hover:not(:disabled) {
+  background: #31405a;
+}
+
+.crop-action:disabled {
+  opacity: 0.45;
+}
