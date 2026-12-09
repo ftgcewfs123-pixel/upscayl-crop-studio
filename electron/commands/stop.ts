@@ -11,6 +11,7 @@ const stop = async (event, payload) => {
     logit("🛑 Stopping Upscaling Process", child.process.pid);
     child.kill();
   });
+  childProcesses.length = 0;
 };
 
 export default stop;

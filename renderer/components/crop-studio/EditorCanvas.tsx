@@ -94,8 +94,12 @@ export const EditorCanvas = forwardRef<
     assets: StudioAsset[];
     activeAssetId: string | null;
     tool: Tool;
+    selectMode: "new" | "add" | "subtract";
     spaceDown: boolean;
-    onCommitNew: (selection: Selection) => void;
+    onCommitNew: (
+      selection: Selection,
+      mods?: { shift?: boolean; alt?: boolean },
+    ) => void;
     onBeginEdit: () => void;
     onPreview: (id: string, selection: Selection) => void;
     onCommitEdit: () => void;
@@ -189,6 +193,23 @@ export const EditorCanvas = forwardRef<
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.clearRect(0, 0, width, height);
     const drawSel = (sel: Selection, active: boolean) => {
+      if (sel.type === "compound") {
+        for (const part of sel.parts) {
+          ctx.beginPath();
+          traceSelection(ctx, part.shape, view);
+          ctx.fillStyle =
+            part.op === "subtract"
+              ? "rgba(240, 113, 120, 0.28)"
+              : active
+                ? "rgba(76, 141, 255, 0.28)"
+                : "rgba(76, 141, 255, 0.14)";
+          ctx.strokeStyle = part.op === "subtract" ? "#f07178" : "#8cbcff";
+          ctx.lineWidth = 1.5;
+          ctx.fill();
+          ctx.stroke();
+        }
+        return;
+      }
       ctx.beginPath();
       traceSelection(ctx, sel, view);
       ctx.fillStyle = active ? "rgba(76, 141, 255, 0.28)" : "rgba(76, 141, 255, 0.14)";
@@ -354,7 +375,11 @@ export const EditorCanvas = forwardRef<
             ? "grab"
             : props.tool === "select"
               ? "default"
-              : "crosshair",
+              : props.selectMode === "add"
+                ? plusCursor
+                : props.selectMode === "subtract"
+                  ? minusCursor
+                  : "crosshair",
           touchAction: "none",
         }}
         onMouseDown={(event) => {
@@ -485,7 +510,10 @@ export const EditorCanvas = forwardRef<
             if (pts.length >= 3) {
               const start = imageToScreen(pts[0].x, pts[0].y, viewRef.current);
               if (Math.hypot(start.x - screen.x, start.y - screen.y) <= 8) {
-                props.onCommitNew({ type: "polygon", points: pts });
+                props.onCommitNew(
+                  { type: "polygon", points: pts },
+                  { shift: event.shiftKey, alt: event.altKey },
+                );
                 setPolygon([]);
                 return;
               }
@@ -498,7 +526,12 @@ export const EditorCanvas = forwardRef<
           if (drag.kind === "freehand") {
             const points = simplifyPolygon(drag.points, 0.8);
             setDraftSel(null);
-            if (points.length >= 3) props.onCommitNew({ type: "polygon", points });
+            if (points.length >= 3) {
+              props.onCommitNew(
+                { type: "polygon", points },
+                { shift: event.shiftKey, alt: event.altKey },
+              );
+            }
             return;
           }
           if (drag.kind === "rect" || drag.kind === "ellipse") {
@@ -507,7 +540,7 @@ export const EditorCanvas = forwardRef<
             if (!sel) return;
             if (sel.type === "rect" && (sel.w < 1 || sel.h < 1)) return;
             if (sel.type === "ellipse" && (sel.rx < 0.5 || sel.ry < 0.5)) return;
-            props.onCommitNew(sel);
+            props.onCommitNew(sel, { shift: event.shiftKey, alt: event.altKey });
             return;
           }
           props.onCommitEdit();
@@ -524,6 +557,11 @@ export const EditorCanvas = forwardRef<
     </div>
   );
 });
+
+const plusCursor =
+  "url(\"data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='24' height='24'><path d='M10 2h4v8h8v4h-8v8h-4v-8H2v-4h8z' fill='%2322c55e'/></svg>\") 12 12, crosshair";
+const minusCursor =
+  "url(\"data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='24' height='24'><path d='M2 10h20v4H2z' fill='%23f07178'/></svg>\") 12 12, crosshair";
 
 function imageStyle(image: StudioImage, view: ViewState): CSSProperties {
   const scale = displayScale(view);
@@ -566,6 +604,10 @@ function traceSelection(
       else ctx.lineTo(s.x, s.y);
     });
     ctx.closePath();
+    return;
+  }
+  if (sel.type === "compound") {
+    for (const part of sel.parts) traceSelection(ctx, part.shape, view);
     return;
   }
   if (sel.type === "mask") {

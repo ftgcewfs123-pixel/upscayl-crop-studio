@@ -1,8 +1,8 @@
 export type Lang = "zh" | "en";
 
 const zh = {
-  app: "Upscayl 裁切工作室",
-  appEn: "Upscayl Crop Studio",
+  app: "图锐高清工作台",
+  appEn: "TuRui Studio",
   import: "导入图像",
   sources: "源图像",
   assets: "裁切素材",
@@ -28,7 +28,15 @@ const zh = {
   upscaleOne: "放大选中素材",
   upscaleAll: "批量放大全部素材",
   hintUpscale:
-    "放大使用本机 Vulkan 与官方 upscayl-bin，模型、倍数、压缩、分块、TTA 默认值与 Upscayl 2.15.1 相同，不会强制放大。",
+    "放大使用本机 Vulkan 与官方 upscayl-bin。1–16 倍。模型原生倍数走 AI，不够的部分用缩放补齐。双重放大与官方相同：输出倍数 = 滑块的平方。不会强制放大。",
+  doubleUp: "双重放大",
+  newSel: "新建选区",
+  addSel: "＋ 增加选区",
+  subSel: "－ 减去选区",
+  about: "关于",
+  cancel: "取消",
+  done: "处理完成",
+  failed: "处理失败",
   autosplit: "自动分离",
   autosplitRun: "按透明通道分离",
   threshold: "Alpha 阈值",
@@ -59,8 +67,8 @@ const zh = {
 };
 
 const en: typeof zh = {
-  app: "Upscayl Crop Studio",
-  appEn: "Upscayl 裁切工作室",
+  app: "TuRui Studio",
+  appEn: "图锐高清工作台",
   import: "Import",
   sources: "Sources",
   assets: "Cropped assets",
@@ -86,7 +94,15 @@ const en: typeof zh = {
   upscaleOne: "Upscale selected asset",
   upscaleAll: "Batch upscale all assets",
   hintUpscale:
-    "Upscale uses the local Vulkan upscayl-bin. Model, scale, compression, tiles and TTA defaults match Upscayl 2.15.1. Upscale is never forced.",
+    "Local Vulkan upscayl-bin. Scale 1–16. Native model passes, then a plain resize for the remainder. Double Upscayl matches Upscayl: output scale is the slider squared.",
+  doubleUp: "Double Upscayl",
+  newSel: "New selection",
+  addSel: "+ Add to selection",
+  subSel: "− Subtract from selection",
+  about: "About",
+  cancel: "Cancel",
+  done: "Done",
+  failed: "Failed",
   autosplit: "Auto-split",
   autosplitRun: "Split by alpha",
   threshold: "Alpha threshold",

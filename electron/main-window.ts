@@ -15,7 +15,7 @@ const createMainWindow = () => {
 
   mainWindow = new BrowserWindow({
     icon: join(__dirname, "build", "icon.png"),
-    title: "Upscayl 裁切工作室",
+    title: "图锐高清工作台",
     width: 1440,
     height: 900,
     minHeight: 500,

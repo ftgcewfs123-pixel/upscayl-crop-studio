@@ -1,13 +1,16 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type MouseEvent, type ReactNode } from "react";
 import type { ImperativePanelHandle } from "react-resizable-panels";
 import { MODELS } from "../../../common/models-list";
 import { CROP_COMMANDS } from "../../../common/crop-commands";
 import { ELECTRON_COMMANDS } from "../../../common/electron-commands";
 import {
+  applySelectionOp,
+  assessScaleRisk,
   autoSplitAlpha,
   canRedo,
   canUndo,
   cropRGBA,
+  effectiveScale,
   historyInit,
   historyPush,
   historyRedo,
@@ -141,6 +144,23 @@ export default function CropStudio() {
   const [spaceDown, setSpaceDown] = useState(false);
   const [model, setModel] = useState("upscayl-standard-4x");
   const [scale, setScale] = useState("4");
+  const [doubleUp, setDoubleUp] = useState(false);
+  const [selectMode, setSelectMode] = useState<"new" | "add" | "subtract">("new");
+  const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
+  const [aboutOpen, setAboutOpen] = useState(false);
+  const [caps, setCaps] = useState<{ ramMB: number | null; vramMB: number | null }>({
+    ramMB: null,
+    vramMB: null,
+  });
+  const [prog, setProg] = useState<{
+    label: string;
+    percent: number | null;
+    overall: number | null;
+    item?: number;
+    itemCount?: number;
+    stage?: string;
+    error?: string;
+  } | null>(null);
   const [gpuId, setGpuId] = useState("");
   const [format, setFormat] = useState<"png" | "jpg" | "webp">("png");
   const [outputDir, setOutputDir] = useState("");
@@ -168,16 +188,49 @@ export default function CropStudio() {
     : null;
 
   useEffect(() => {
+    if (typeof window === "undefined") return;
+    if (window.location.hash !== "#demo-progress") return;
+    setScale("8");
+    setProg({
+      label: "正在高清放大",
+      percent: 42,
+      overall: 42,
+      stage: "upscale",
+      item: 1,
+      itemCount: 1,
+    });
+  }, []);
+
+  useEffect(() => {
     if (!hasElectron()) return;
     const onModels = (_event: unknown, data: string[]) => setModelIds(data);
     window.electron.on(ELECTRON_COMMANDS.CUSTOM_MODEL_FILES_LIST, onModels);
     const onProgress = (
       _event: unknown,
-      data: { message?: string },
+      data: {
+        message?: string;
+        stage?: string;
+        percent?: number | null;
+        overall?: number | null;
+        item?: number;
+        itemCount?: number;
+        indeterminate?: boolean;
+      },
     ) => {
       if (data?.message) setStatus(data.message);
+      setProg({
+        label: data?.message || "",
+        percent: data?.percent ?? null,
+        overall: data?.overall ?? data?.percent ?? null,
+        item: data?.item,
+        itemCount: data?.itemCount,
+        stage: data?.stage,
+      });
     };
     window.electron.on(CROP_COMMANDS.PROGRESS, onProgress);
+    window.electron.invoke("crop:machine-caps").then((info: { ramMB: number | null; vramMB: number | null }) => {
+      if (info) setCaps(info);
+    }).catch(() => undefined);
   }, [setModelIds]);
 
   useEffect(() => {
@@ -359,7 +412,7 @@ export default function CropStudio() {
   function enginePayload() {
     return {
       model,
-      scale,
+      scale: String(effectiveScale(Number(scale), doubleUp)),
       gpuId,
       saveImageAs: format,
       compression: 0,
@@ -380,6 +433,7 @@ export default function CropStudio() {
       return;
     }
     setBusy(true);
+    setProg({ label: "正在加载模型", percent: null, overall: null, stage: "load" });
     try {
       const result = await window.electron.invoke(CROP_COMMANDS.UPSCALE_IMAGE, {
         ...enginePayload(),
@@ -402,8 +456,11 @@ export default function CropStudio() {
       setActiveImageId(id);
       setShowCompare(true);
       setStatus(s.upscaled + " " + result.name);
+      setProg({ label: s.done, percent: 100, overall: 100, stage: "done" });
     } catch (error) {
-      setStatus(String(error));
+      const message = String(error);
+      setStatus(message);
+      setProg({ label: s.failed, percent: null, overall: null, stage: "error", error: message });
     } finally {
       setBusy(false);
     }
@@ -439,6 +496,7 @@ export default function CropStudio() {
       return;
     }
     setBusy(true);
+    setProg({ label: "正在加载模型", percent: null, overall: 0, stage: "load", item: 1, itemCount: jobs.length });
     try {
       const result = await window.electron.invoke(CROP_COMMANDS.UPSCALE_ASSETS, {
         ...enginePayload(),
@@ -454,8 +512,11 @@ export default function CropStudio() {
       setImages((prev) => [...prev, ...added]);
       if (added[0]) setActiveImageId(added[0].id);
       setStatus(`${s.upscaled} ${added.length}`);
+      setProg({ label: s.done, percent: 100, overall: 100, stage: "done", item: added.length, itemCount: jobs.length });
     } catch (error) {
-      setStatus(String(error));
+      const message = String(error);
+      setStatus(message);
+      setProg({ label: s.failed, percent: null, overall: null, stage: "error", error: message });
     } finally {
       setBusy(false);
     }
@@ -577,10 +638,30 @@ export default function CropStudio() {
 
   const modelIds = [...Object.keys(MODELS), ...customModels];
   const activeAsset = assets.find((asset) => asset.id === activeAssetId) || null;
+  const risk = assessScaleRisk({
+    slider: Number(scale) || 1,
+    doubleUpscayl: doubleUp,
+    width: image?.width || 0,
+    height: image?.height || 0,
+    ramMB: caps.ramMB,
+    vramMB: caps.vramMB,
+  });
+  const sized = image
+    ? {
+        width: image.width * risk.effectiveScale,
+        height: image.height * risk.effectiveScale,
+      }
+    : null;
+
+  function openToolMenu(event: MouseEvent) {
+    event.preventDefault();
+    setMenu({ x: event.clientX, y: event.clientY });
+  }
 
   return (
     <div className="flex h-screen w-screen flex-col overflow-hidden bg-[#141418] text-[#ececf1]">
       <header className="flex h-12 shrink-0 items-center gap-1 border-b border-[#2c2c34] bg-[#1c1c22] px-2">
+        <img src="./icon.png" alt="" className="mr-2 h-7 w-7 rounded-md" />
         <div className="mr-2 flex flex-col leading-tight">
           <span className="text-[13px] font-semibold tracking-wide">{s.app}</span>
           <span className="text-[10px] text-[#8d8d9a]">{s.appEn}</span>
@@ -592,13 +673,19 @@ export default function CropStudio() {
         >
           <PointerIcon />
         </ToolButton>
-        <ToolButton active={tool === "rect"} title={s.rect} onClick={() => setTool("rect")}>
+        <ToolButton
+          active={tool === "rect"}
+          title={s.rect}
+          onClick={() => setTool("rect")}
+          onContextMenu={(event) => openToolMenu(event)}
+        >
           <RectIcon />
         </ToolButton>
         <ToolButton
           active={tool === "square"}
           title={s.square}
           onClick={() => setTool("square")}
+          onContextMenu={openToolMenu}
         >
           <SquareIcon />
         </ToolButton>
@@ -606,6 +693,7 @@ export default function CropStudio() {
           active={tool === "ellipse"}
           title={s.ellipse}
           onClick={() => setTool("ellipse")}
+          onContextMenu={openToolMenu}
         >
           <EllipseIcon />
         </ToolButton>
@@ -613,6 +701,7 @@ export default function CropStudio() {
           active={tool === "circle"}
           title={s.circle}
           onClick={() => setTool("circle")}
+          onContextMenu={openToolMenu}
         >
           <CircleIcon />
         </ToolButton>
@@ -620,6 +709,7 @@ export default function CropStudio() {
           active={tool === "freehand"}
           title={s.freehand}
           onClick={() => setTool("freehand")}
+          onContextMenu={openToolMenu}
         >
           <LassoIcon />
         </ToolButton>
@@ -627,6 +717,7 @@ export default function CropStudio() {
           active={tool === "polygon"}
           title={s.polygon}
           onClick={() => setTool("polygon")}
+          onContextMenu={openToolMenu}
         >
           <PolyIcon />
         </ToolButton>
@@ -691,6 +782,12 @@ export default function CropStudio() {
               {image.width}×{image.height}
             </span>
           )}
+          <button
+            className="rounded-md px-2 py-1 hover:bg-[#2a2a32]"
+            onClick={() => setAboutOpen(true)}
+          >
+            {s.about}
+          </button>
           <button
             className="rounded-md px-2 py-1 hover:bg-[#2a2a32]"
             onClick={() => setLang((value) => (value === "zh" ? "en" : "zh"))}
@@ -888,8 +985,23 @@ export default function CropStudio() {
                   });
                   if (changed) refreshThumb(changed);
                 }}
-                onCommitNew={(selection) => {
+                selectMode={selectMode}
+                onCommitNew={(selection, mods) => {
                   if (!image) return;
+                  const mode = mods?.alt ? "subtract" : mods?.shift ? "add" : selectMode;
+                  const current = assets.find((asset) => asset.id === activeAssetId && asset.sourceId === image.id);
+                  if (mode !== "new" && current && selection.type !== "compound") {
+                    const next = applySelectionOp(current.selection, selection, mode);
+                    const updated = { ...current, selection: next, thumb: undefined };
+                    setHistory((h) =>
+                      historyPush(h, {
+                        assets: h.present.assets.map((asset) => (asset.id === current.id ? updated : asset)),
+                        activeAssetId: current.id,
+                      }),
+                    );
+                    refreshThumb(updated);
+                    return;
+                  }
                   const id = crypto.randomUUID();
                   const asset: StudioAsset = {
                     id,
@@ -949,16 +1061,38 @@ export default function CropStudio() {
                   ))}
                 </select>
               </Field>
-              <Field label={s.scale}>
-                <select
-                  className="crop-field"
-                  value={scale}
-                  onChange={(event) => setScale(event.target.value)}
-                >
-                  <option value="2">2×</option>
-                  <option value="3">3×</option>
-                  <option value="4">4×</option>
-                </select>
+              <Field label={`${s.scale} ${scale}×`}>
+                <div className="flex items-center gap-2">
+                  <input
+                    className="min-w-0 flex-1"
+                    type="range"
+                    min={1}
+                    max={16}
+                    step={1}
+                    value={scale}
+                    aria-label={s.scale}
+                    onChange={(event) => setScale(event.target.value)}
+                  />
+                  {risk.warn && (
+                    <span className="risk-wrap relative" data-risk="1">
+                      <svg className="h-4 w-4 text-red-500" viewBox="0 0 24 24" fill="currentColor" aria-label="scale-risk">
+                        <path d="M9.836 3.244c.963-1.665 3.365-1.665 4.328 0l8.967 15.504c.963 1.667-.24 3.752-2.165 3.752H3.034c-1.926 0-3.128-2.085-2.165-3.752ZM12 8.5a.75.75 0 0 0-.75.75v4.5a.75.75 0 0 0 1.5 0v-4.5A.75.75 0 0 0 12 8.5Zm1 9a1 1 0 1 0-2 0 1 1 0 0 0 2 0Z" />
+                      </svg>
+                      <span className="risk-tip" role="tooltip">
+                        {risk.reasons.join("；")}
+                      </span>
+                    </span>
+                  )}
+                </div>
+                <label className="mt-1 flex items-center gap-2 text-[11px] text-[#b7b7c2]">
+                  <input type="checkbox" checked={doubleUp} onChange={(event) => setDoubleUp(event.target.checked)} />
+                  {s.doubleUp}
+                </label>
+                {sized && (
+                  <p className="mt-1 text-[11px] text-[#9a9aa8]">
+                    {sized.width} × {sized.height}
+                  </p>
+                )}
               </Field>
               <p className="text-[11px] leading-relaxed text-[#9a9aa8]">{s.hintUpscale}</p>
               <button className="crop-action" disabled={busy} onClick={upscaleWhole}>
@@ -978,12 +1112,38 @@ export default function CropStudio() {
               >
                 {s.upscaleAll}
               </button>
-              {busy && hasElectron() && (
+              {prog && (
+                <div className="rounded-md border border-[#2c2c34] p-2" data-progress="1">
+                  <div className="flex items-center justify-between text-[11px]">
+                    <span>{prog.error ? s.failed : prog.label}</span>
+                    <span>{prog.percent == null ? "" : `${Math.round(prog.percent)}%`}</span>
+                  </div>
+                  {prog.itemCount && prog.itemCount > 1 && (
+                    <p className="text-[11px] text-[#9a9aa8]">
+                      {prog.item}/{prog.itemCount}
+                      {prog.overall != null ? ` · ${Math.round(prog.overall)}%` : ""}
+                    </p>
+                  )}
+                  <div className={`mt-1 h-1.5 overflow-hidden rounded bg-[#111] ${prog.percent == null && !prog.error ? "progress-indeterminate" : ""}`}>
+                    <div
+                      className="h-full bg-[#4c8dff]"
+                      style={{ width: `${prog.error ? 100 : prog.percent ?? 40}%`, background: prog.error ? "#f07178" : undefined }}
+                    />
+                  </div>
+                  {prog.error && <p className="mt-1 whitespace-pre-wrap text-[11px] text-[#f07178]">{prog.error}</p>}
+                </div>
+              )}
+              {busy && (
                 <button
                   className="rounded-md border border-[#f07178] px-2 py-1 text-[#f07178]"
-                  onClick={() => window.electron.send(ELECTRON_COMMANDS.STOP)}
+                  onClick={() => {
+                    if (hasElectron()) window.electron.send(ELECTRON_COMMANDS.STOP);
+                    setBusy(false);
+                    setProg({ label: "已取消", percent: null, overall: null, stage: "cancel" });
+                    setStatus("已取消");
+                  }}
                 >
-                  {s.stop}
+                  {s.cancel}
                 </button>
               )}
 
@@ -1076,6 +1236,51 @@ export default function CropStudio() {
           </ResizablePanel>
         </ResizablePanelGroup>
       </div>
+      {menu && (
+        <div
+          className="fixed z-50 min-w-[160px] rounded-md border border-[#3a3a44] bg-[#1c1c22] p-1 text-[12px] shadow-lg"
+          style={{ left: menu.x, top: menu.y }}
+          data-selection-menu="1"
+          onMouseLeave={() => setMenu(null)}
+        >
+          {(
+            [
+              ["new", s.newSel],
+              ["add", s.addSel],
+              ["subtract", s.subSel],
+            ] as const
+          ).map(([mode, label]) => (
+            <button
+              key={mode}
+              className="block w-full rounded px-2 py-1 text-left hover:bg-[#2a3348]"
+              onClick={() => {
+                setSelectMode(mode);
+                setMenu(null);
+              }}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+      )}
+      {aboutOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50" data-about="1">
+          <div className="max-w-md rounded-lg border border-[#3a3a44] bg-[#1c1c22] p-5 text-[13px] leading-relaxed">
+            <div className="mb-3 flex items-center gap-3">
+              <img src="./icon.png" alt="" className="h-12 w-12 rounded-lg" />
+              <div>
+                <p className="text-base font-semibold">图锐高清工作台</p>
+                <p className="text-[12px] text-[#9a9aa8]">TuRui Studio 1.1.0</p>
+              </div>
+            </div>
+            <p>本程序基于 Upscayl v2.15.1 修改，遵循 AGPL-3.0。上游：https://github.com/upscayl/upscayl</p>
+            <p className="mt-2">AI 模型与 upscayl-bin 仍使用 Upscayl 随附的文件，许可见 Real-ESRGAN_LICENSE.txt 与各模型作者声明。本程序不重新许可这些模型。</p>
+            <button className="mt-4 rounded-md bg-[#4c8dff] px-3 py-1 text-white" onClick={() => setAboutOpen(false)}>
+              关闭
+            </button>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
@@ -1127,12 +1332,14 @@ function ToolButton({
   active,
   title,
   onClick,
+  onContextMenu,
   children,
   disabled,
 }: {
   active: boolean;
   title: string;
   onClick: () => void;
+  onContextMenu?: (event: MouseEvent) => void;
   children: React.ReactNode;
   disabled?: boolean;
 }) {
@@ -1141,6 +1348,7 @@ function ToolButton({
       title={title}
       disabled={disabled}
       onClick={onClick}
+      onContextMenu={onContextMenu}
       className={`flex h-8 w-8 items-center justify-center rounded-md ${
         active ? "bg-[#4c8dff] text-white" : "text-[#d5d5de] hover:bg-[#2a2a32]"
       } disabled:opacity-30`}

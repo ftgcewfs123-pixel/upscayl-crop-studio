@@ -5,8 +5,14 @@ import sharp from "sharp";
 import { getSingleImageArguments } from "./get-arguments";
 import {
   bleedRgb,
+  explainEngineError,
   hasPartialAlpha,
+  overallPercent,
+  parseUpscaylChunk,
+  planScale,
   recombineStraightAlpha,
+  stageLabel,
+  type ProgressStage,
 } from "../../crop-core";
 import type { ImageFormat } from "../types/types";
 
@@ -181,4 +187,188 @@ export async function upscaleWithAlpha(
   const args = officialArguments(params, params.inputPath, params.outFile);
   await fs.promises.mkdir(path.dirname(params.outFile), { recursive: true });
   await run(args, params.onProgress);
+}
+
+export type ScaleProgress = {
+  stage: ProgressStage;
+  label: string;
+  /** Overall 0–100, or null for an indeterminate stage. */
+  percent: number | null;
+  passIndex: number;
+  passCount: number;
+  detail?: string;
+};
+
+async function resizeExact(
+  input: string,
+  outFile: string,
+  width: number,
+  height: number,
+  format: UpscaleParams["saveImageAs"],
+) {
+  const { data, info } = await sharp(input, { limitInputPixels: false })
+    .ensureAlpha()
+    .raw()
+    .toBuffer({ resolveWithObject: true });
+  const rgb = Buffer.alloc(info.width * info.height * 3);
+  const alpha = Buffer.alloc(info.width * info.height);
+  for (let p = 0; p < info.width * info.height; p++) {
+    rgb[p * 3] = data[p * 4];
+    rgb[p * 3 + 1] = data[p * 4 + 1];
+    rgb[p * 3 + 2] = data[p * 4 + 2];
+    alpha[p] = data[p * 4 + 3];
+  }
+  const rgbOut = await sharp(rgb, {
+    raw: { width: info.width, height: info.height, channels: 3 },
+    limitInputPixels: false,
+  })
+    .resize(width, height, { kernel: "lanczos3", fit: "fill" })
+    .raw()
+    .toBuffer();
+  const alphaOut = await sharp(alpha, {
+    raw: { width: info.width, height: info.height, channels: 1 },
+    limitInputPixels: false,
+  })
+    .resize(width, height, { kernel: "mitchell", fit: "fill" })
+    .raw()
+    .toBuffer();
+  const combined = recombineStraightAlpha(rgbOut, alphaOut, width, height, 3);
+  const pipeline = sharp(Buffer.from(combined), {
+    raw: { width, height, channels: 4 },
+    limitInputPixels: false,
+  });
+  await fs.promises.mkdir(path.dirname(outFile), { recursive: true });
+  if (format === "jpg" || format === "jpeg") {
+    await pipeline.flatten({ background: "#000000" }).jpeg({ quality: 95 }).toFile(outFile);
+  } else if (format === "webp") {
+    await pipeline.webp({ lossless: true }).toFile(outFile);
+  } else {
+    await pipeline.png({ compressionLevel: 9 }).toFile(outFile);
+  }
+}
+
+/**
+ * Scale the file to exactly source × targetScale.
+ * AI passes use the model at its native scale. A leftover factor is a resize.
+ */
+export async function upscaleToExactScale(
+  params: UpscaleParams & {
+    targetScale: number;
+    sourceWidth: number;
+    sourceHeight: number;
+  },
+  run: UpscaleRunner,
+  hooks?: {
+    onProgress?: (event: ScaleProgress) => void;
+    shouldStop?: () => boolean;
+  },
+): Promise<void> {
+  const steps = planScale(params.model, params.targetScale);
+  const aiCount = steps.filter((step) => step.kind === "ai").length;
+  const hasResize = steps.some((step) => step.kind === "resize");
+  const targetW = params.sourceWidth * Math.round(params.targetScale);
+  const targetH = params.sourceHeight * Math.round(params.targetScale);
+  const dir = await fs.promises.mkdtemp(path.join(os.tmpdir(), "upscayl-scale-"));
+  let current = params.inputPath;
+  let aiSeen = 0;
+  const emit = (event: ScaleProgress) => hooks?.onProgress?.(event);
+
+  try {
+    if (hooks?.shouldStop?.()) throw new Error("cancelled");
+    for (let index = 0; index < steps.length; index++) {
+      if (hooks?.shouldStop?.()) throw new Error("cancelled");
+      const step = steps[index];
+      if (step.kind === "copy") {
+        emit({
+          stage: "save",
+          label: stageLabel("save"),
+          percent: null,
+          passIndex: 0,
+          passCount: 0,
+        });
+        await resizeExact(current, params.outFile, params.sourceWidth, params.sourceHeight, params.saveImageAs);
+        emit({
+          stage: "done",
+          label: stageLabel("done"),
+          percent: 100,
+          passIndex: 0,
+          passCount: 0,
+        });
+        return;
+      }
+      if (step.kind === "ai") {
+        const lastFile = index === steps.length - 1;
+        const outFile = lastFile ? params.outFile : path.join(dir, `pass-${aiSeen}.png`);
+        emit({
+          stage: "load",
+          label: stageLabel("load"),
+          percent: overallPercent({
+            passIndex: aiSeen,
+            passCount: aiCount,
+            passPercent: 0,
+            hasResize,
+            resizing: false,
+          }),
+          passIndex: aiSeen,
+          passCount: aiCount,
+        });
+        await upscaleWithAlpha(
+          {
+            ...params,
+            inputPath: current,
+            outFile,
+            scale: String(step.modelScale),
+            saveImageAs: lastFile ? params.saveImageAs : "png",
+          },
+          (args, onProgress) =>
+            run(args, (text) => {
+              onProgress?.(text);
+              const parsed = parseUpscaylChunk(text);
+              if (parsed.stage === "error") return;
+              const percent = overallPercent({
+                passIndex: aiSeen,
+                passCount: aiCount,
+                passPercent: parsed.passPercent,
+                hasResize,
+                resizing: parsed.stage === "save",
+              });
+              emit({
+                stage: parsed.stage === "save" ? "save" : parsed.passPercent == null ? "load" : "upscale",
+                label: stageLabel(parsed.stage === "save" ? "save" : parsed.passPercent == null ? "load" : "upscale"),
+                percent,
+                passIndex: aiSeen,
+                passCount: aiCount,
+                detail: text.trim(),
+              });
+            }),
+        );
+        current = outFile;
+        aiSeen += 1;
+      } else {
+        emit({
+          stage: "save",
+          label: stageLabel("save"),
+          percent: 95,
+          passIndex: aiCount,
+          passCount: aiCount,
+        });
+        await resizeExact(current, params.outFile, targetW, targetH, params.saveImageAs);
+      }
+    }
+    const meta = await sharp(params.outFile, { limitInputPixels: false }).metadata();
+    if (meta.width !== targetW || meta.height !== targetH) {
+      await resizeExact(params.outFile, params.outFile, targetW, targetH, params.saveImageAs);
+    }
+    emit({
+      stage: "done",
+      label: stageLabel("done"),
+      percent: 100,
+      passIndex: aiCount,
+      passCount: aiCount,
+    });
+  } catch (error) {
+    throw new Error(explainEngineError(error));
+  } finally {
+    await fs.promises.rm(dir, { recursive: true, force: true });
+  }
 }

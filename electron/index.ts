@@ -27,7 +27,7 @@ import registerCropStudio from "./commands/crop-studio";
 log.initialize({ preload: true });
 
 app.on("ready", async () => {
-  app.setAppUserModelId("org.upscayl.CropStudio");
+  app.setAppUserModelId("org.turui.studio");
   await prepareNext("./renderer");
 
   app.whenReady().then(() => {

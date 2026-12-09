@@ -6,6 +6,7 @@
 
 export type {
   Bounds,
+  CompoundSelection,
   EllipseSelection,
   HandleId,
   MaskSelection,
@@ -14,12 +15,15 @@ export type {
   RGBAImage,
   RectSelection,
   Selection,
+  ShapeSelection,
 } from "./types";
 
 export {
+  applySelectionOp,
   boundsOf,
   containsPoint,
   coverageAt,
+  maskCoverage,
   ellipseFromDrag,
   ellipseHandlePoint,
   handlePoint,
@@ -69,3 +73,15 @@ export {
 export type { History } from "./history";
 
 export { buildExportName, sanitizePrefix } from "./names";
+export { effectiveScale, outputSize, planScale } from "./scale-plan";
+export type { ScaleStep } from "./scale-plan";
+export { assessScaleRisk } from "./risk";
+export type { RiskInput, RiskReport } from "./risk";
+export {
+  batchOverall,
+  explainEngineError,
+  overallPercent,
+  parseUpscaylChunk,
+  stageLabel,
+} from "./progress";
+export type { ParsedProgress, ProgressStage } from "./progress";

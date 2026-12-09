@@ -2,7 +2,7 @@ import fs from "fs";
 import os from "os";
 import path from "path";
 import { pathToFileURL } from "url";
-import { dialog, ipcMain } from "electron";
+import { app, dialog, ipcMain } from "electron";
 import sharp from "sharp";
 import { CROP_COMMANDS } from "../../common/crop-commands";
 import { MODELS } from "../../common/models-list";
@@ -15,7 +15,7 @@ import {
 import { getMainWindow } from "../main-window";
 import { modelsPath } from "../utils/get-resource-paths";
 import { savedCustomModelsPath, setStopped, stopped } from "../utils/config-variables";
-import { upscaleWithAlpha } from "../utils/alpha-upscale";
+import { upscaleFileToScale } from "../utils/alpha-upscale";
 import { exportCroppedFile } from "../utils/export-cropped";
 import type { ImageFormat } from "../types/types";
 
@@ -31,9 +31,9 @@ type ExportJob = {
   index: number;
 };
 
-function sendProgress(message: string, ratio?: number) {
+function sendProgress(message: string, extra: Record<string, unknown> = {}) {
   const win = getMainWindow();
-  win?.webContents.send(CROP_COMMANDS.PROGRESS, { message, ratio });
+  win?.webContents.send(CROP_COMMANDS.PROGRESS, { message, ...extra });
 }
 
 async function readRGBA(imagePath: string) {
@@ -120,24 +120,67 @@ async function upscaleOne(payload: {
   compression?: number | string;
   tileSize?: number | null;
   ttaMode?: boolean;
+  sourceWidth: number;
+  sourceHeight: number;
+  itemIndex?: number;
+  itemCount?: number;
 }) {
-  await upscaleWithAlpha({
-    inputPath: payload.inputPath,
-    outFile: payload.outFile,
-    modelsPath: resolveModelsPath(payload.model),
-    model: payload.model,
-    scale: String(payload.scale || "4"),
-    gpuId: payload.gpuId || "",
-    saveImageAs: payload.saveImageAs,
-    customWidth: "",
-    tileSize: payload.tileSize ?? null,
-    compression: String(payload.compression ?? 0),
-    ttaMode: !!payload.ttaMode,
-    onProgress: (text) => sendProgress(text.trim()),
-  });
+  const target = Math.max(1, Math.round(Number(payload.scale) || 4));
+  await upscaleFileToScale(
+    {
+      inputPath: payload.inputPath,
+      outFile: payload.outFile,
+      modelsPath: resolveModelsPath(payload.model),
+      model: payload.model,
+      scale: String(target),
+      targetScale: target,
+      sourceWidth: payload.sourceWidth,
+      sourceHeight: payload.sourceHeight,
+      gpuId: payload.gpuId || "",
+      saveImageAs: payload.saveImageAs,
+      customWidth: "",
+      tileSize: payload.tileSize ?? null,
+      compression: String(payload.compression ?? 0),
+      ttaMode: !!payload.ttaMode,
+    },
+    (event) => {
+      const itemCount = payload.itemCount || 1;
+      const itemIndex = payload.itemIndex || 0;
+      const overall =
+        event.percent == null
+          ? null
+          : ((itemIndex + event.percent / 100) / itemCount) * 100;
+      sendProgress(event.label, {
+        stage: event.stage,
+        percent: event.percent,
+        overall,
+        item: itemIndex + 1,
+        itemCount,
+        indeterminate: event.percent == null,
+      });
+    },
+  );
 }
 
 const registerCropStudio = () => {
+  ipcMain.handle("crop:machine-caps", async () => {
+    let vramMB: number | null = null;
+    try {
+      const info = await app.getGPUInfo("complete");
+      const text = JSON.stringify(info);
+      const match =
+        text.match(/"memoryBytes"\s*:\s*(\d+)/) ||
+        text.match(/"deviceMemorySize"\s*:\s*(\d+)/);
+      if (match) {
+        const bytes = Number(match[1]);
+        if (bytes > 1024 * 1024) vramMB = Math.round(bytes / (1024 * 1024));
+      }
+    } catch {
+      vramMB = null;
+    }
+    return { ramMB: Math.round(os.totalmem() / (1024 * 1024)), vramMB };
+  });
+
   ipcMain.handle(CROP_COMMANDS.OPEN_IMAGES, async () => {
     const win = getMainWindow();
     const result = await dialog.showOpenDialog(win!, {
@@ -219,7 +262,11 @@ const registerCropStudio = () => {
       for (let i = 0; i < jobs.length; i++) {
         if (stopped) break;
         const job = jobs[i];
-        sendProgress(`导出 ${i + 1}/${jobs.length}`, (i + 1) / jobs.length);
+        sendProgress(`导出 ${i + 1}/${jobs.length}`, {
+          percent: ((i + 1) / jobs.length) * 100,
+          item: i + 1,
+          itemCount: jobs.length,
+        });
         const ext =
           job.format === "jpg" || job.format === "jpeg"
             ? "jpg"
@@ -286,9 +333,16 @@ const registerCropStudio = () => {
     const base = path.parse(payload.imagePath).name;
     const name = `${base}_upscayl_${scale}x_${model}.${ext === "jpeg" ? "jpg" : ext}`;
     const outFile = uniquePath(path.join(payload.outputDir, name));
-    sendProgress("开始放大整图（参数与官方单图放大一致）");
+    sendProgress("正在加载模型", { stage: "load", percent: null, indeterminate: true });
     setStopped(false);
-    await upscaleOne({ ...payload, inputPath: payload.imagePath, outFile });
+    const metaIn = await sharp(payload.imagePath, { limitInputPixels: false }).metadata();
+    await upscaleOne({
+      ...payload,
+      inputPath: payload.imagePath,
+      outFile,
+      sourceWidth: metaIn.width || 0,
+      sourceHeight: metaIn.height || 0,
+    });
     const meta = await sharp(outFile, { limitInputPixels: false }).metadata();
     const thumb = await thumbDataUrl(outFile);
     return {
@@ -310,12 +364,16 @@ const registerCropStudio = () => {
       for (let i = 0; i < jobs.length; i++) {
         if (stopped) break;
         const job = jobs[i];
-        sendProgress(
-          `放大素材 ${i + 1}/${jobs.length}`,
-          i / Math.max(1, jobs.length),
-        );
+        sendProgress(`放大素材 ${i + 1}/${jobs.length}`, {
+          stage: "load",
+          percent: null,
+          item: i + 1,
+          itemCount: jobs.length,
+          indeterminate: true,
+        });
         const croppedPath = path.join(dir, `crop-${i}.png`);
         await writeCropped(job.imagePath, job.selection, job.padding || 0, "png", croppedPath);
+        const croppedMeta = await sharp(croppedPath, { limitInputPixels: false }).metadata();
         const scale = String(payload.scale || "4");
         const model = String(payload.model || "upscayl-standard-4x");
         const ext = payload.saveImageAs || "png";
@@ -331,6 +389,10 @@ const registerCropStudio = () => {
             inputPath: croppedPath,
             outFile,
             saveImageAs: ext,
+            sourceWidth: croppedMeta.width || 0,
+            sourceHeight: croppedMeta.height || 0,
+            itemIndex: i,
+            itemCount: jobs.length,
           });
         } catch (error) {
           if (stopped) break;

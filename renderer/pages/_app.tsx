@@ -12,7 +12,7 @@ const MyApp = ({ Component, pageProps }: AppProps) => {
   return (
     <>
       <Head>
-        <title>Upscayl 裁切工作室</title>
+        <title>图锐高清工作台</title>
       </Head>
       <base href="./" />
 

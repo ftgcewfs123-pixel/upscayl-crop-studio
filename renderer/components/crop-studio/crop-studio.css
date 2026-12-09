@@ -49,3 +49,33 @@
 .crop-action:disabled {
   opacity: 0.45;
 }
+
+.risk-tip {
+  display: none;
+  position: absolute;
+  right: 0;
+  z-index: 20;
+  width: 220px;
+  margin-top: 6px;
+  border-radius: 6px;
+  background: #3a1214;
+  color: #ffd7d7;
+  padding: 8px;
+  font-size: 11px;
+  line-height: 1.45;
+}
+
+.risk-wrap:hover .risk-tip,
+.risk-wrap.force .risk-tip {
+  display: block;
+}
+
+.progress-indeterminate > div {
+  width: 40% !important;
+  animation: crop-indet 1s ease-in-out infinite;
+}
+
+@keyframes crop-indet {
+  0% { transform: translateX(-120%); }
+  100% { transform: translateX(280%); }
+}

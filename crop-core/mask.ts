@@ -1,4 +1,4 @@
-import { coverageAt, pixelBounds } from "./geometry";
+import { maskCoverage, pixelBounds } from "./geometry";
 import type { RGBAImage, Selection } from "./types";
 
 export type CropOptions = {
@@ -59,7 +59,7 @@ export function cropRGBA(
         g = u.g;
         b = u.b;
       }
-      const cov = coverageAt(selection, sx, sy, samples);
+      const cov = maskCoverage(selection, sx, sy, samples);
       const outA = a === 0 || cov === 0 ? 0 : Math.round(a * cov);
       const di = (y * region.w + x) * 4;
       if (outA <= 0) {

@@ -1,7 +1,10 @@
 import logit from "./logit";
 import { spawnUpscayl } from "./spawn-upscayl";
+import { setChildProcesses, stopped } from "./config-variables";
 import {
+  upscaleToExactScale,
   upscaleWithAlpha as runPipeline,
+  type ScaleProgress,
   type UpscaleParams,
   type UpscaleRunner,
 } from "./alpha-pipeline";
@@ -12,6 +15,7 @@ export { officialArguments } from "./alpha-pipeline";
 const runBinary: UpscaleRunner = (args, onProgress) => {
   return new Promise((resolve, reject) => {
     const upscayl = spawnUpscayl(args, logit);
+    setChildProcesses(upscayl);
     let failed = false;
     let errBuf = "";
     upscayl.process.stderr.on("data", (buf: Buffer) => {
@@ -29,6 +33,10 @@ const runBinary: UpscaleRunner = (args, onProgress) => {
       reject(error);
     });
     upscayl.process.on("close", (code: number | null) => {
+      if (stopped) {
+        reject(new Error("cancelled"));
+        return;
+      }
       if (failed || (code !== 0 && code !== null)) {
         reject(
           new Error(
@@ -52,4 +60,18 @@ export function upscaleWithAlpha(params: UpscaleParams): Promise<void> {
     params.inputPath,
   );
   return runPipeline(params, runBinary);
+}
+
+export function upscaleFileToScale(
+  params: UpscaleParams & {
+    targetScale: number;
+    sourceWidth: number;
+    sourceHeight: number;
+  },
+  onProgress?: (event: ScaleProgress) => void,
+): Promise<void> {
+  return upscaleToExactScale(params, runBinary, {
+    onProgress,
+    shouldStop: () => stopped,
+  });
 }

@@ -53,11 +53,19 @@ export type MaskSelection = {
   rows: number[][];
 };
 
-export type Selection =
+export type ShapeSelection =
   | RectSelection
   | EllipseSelection
   | PolygonSelection
   | MaskSelection;
+
+/** Photoshop-style union / subtract. Each part is a real shape, not a bbox. */
+export type CompoundSelection = {
+  type: "compound";
+  parts: { op: "add" | "subtract"; shape: ShapeSelection }[];
+};
+
+export type Selection = ShapeSelection | CompoundSelection;
 
 export type RGBAImage = {
   data: Uint8Array;

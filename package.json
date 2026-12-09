@@ -1,8 +1,8 @@
 {
   "name": "upscayl-crop-studio",
   "private": true,
-  "version": "1.0.2",
-  "productName": "Upscayl Crop Studio",
+  "version": "1.1.0",
+  "productName": "TuRui Studio",
   "author": {
     "name": "Nayam Amarshe",
     "email": "nayam.emikx@aleeas.com",
@@ -27,7 +27,7 @@
   ],
   "email": "nayam.emikx@aleeas.com",
   "license": "AGPL-3.0",
-  "description": "Upscayl Crop Studio — AGPL-3.0 fork of Upscayl 2.15.1 with manual shaped cropping. Local Vulkan upscaling via upscayl-bin.",
+  "description": "图锐高清工作台 / TuRui Studio — modified from Upscayl 2.15.1 (AGPL-3.0). Local Vulkan upscaling and shaped cropping.",
   "keywords": [
     "AI",
     "Upscaler",
@@ -76,9 +76,9 @@
     "test": "tsx --test tests/*.test.ts"
   },
   "build": {
-    "productName": "Upscayl Crop Studio",
-    "appId": "org.upscayl.CropStudio",
-    "artifactName": "Upscayl-Crop-Studio-${version}-${os}-${arch}.${ext}",
+    "productName": "TuRui Studio",
+    "appId": "org.turui.studio",
+    "artifactName": "TuRui-Studio-${version}-${os}-${arch}.${ext}",
     "afterSign": "./notarize.js",
     "asar": true,
     "asarUnpack": [
@@ -185,8 +185,9 @@
       "icon": "resources/icons/"
     },
     "win": {
-      "executableName": "UpscaylCropStudio",
-      "publisherName": "Upscayl Crop Studio",
+      "executableName": "TuRuiStudio",
+      "publisherName": "TuRui Studio",
+      "icon": "build/icon.ico",
       "target": [
         "nsis",
         "zip"

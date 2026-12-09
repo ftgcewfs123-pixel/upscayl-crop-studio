@@ -1,4 +1,4 @@
-# Upscayl 裁切工作室 / Upscayl Crop Studio
+# 图锐高清工作台 / TuRui Studio
 
 在官方 **Upscayl v2.15.1**（稳定标签，非预发布；提交 `5100d8df6a15068c6fd3607d010046c5c9a5ac2b`）源码上的二次开发版本。技术栈保持不变：Electron、Next.js / React、`upscayl-bin`（Real-ESRGAN ncnn-vulkan）以及随包分发的模型。
 

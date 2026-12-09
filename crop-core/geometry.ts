@@ -79,6 +79,18 @@ export function translateSelection(
       points: sel.points.map((p) => ({ x: p.x + dx, y: p.y + dy })),
     };
   }
+  if (sel.type === "compound") {
+    return {
+      ...sel,
+      parts: sel.parts.map((part) => ({
+        op: part.op,
+        shape: translateSelection(part.shape, dx, dy) as Exclude<
+          Selection,
+          { type: "compound" }
+        >,
+      })),
+    };
+  }
   return { ...sel, x: sel.x + dx, y: sel.y + dy };
 }
 
@@ -120,6 +132,23 @@ export function boundsOf(sel: Selection): Bounds | null {
     }
     return { x: minX, y: minY, w: maxX - minX, h: maxY - minY };
   }
+  if (sel.type === "compound") {
+    let minX = Infinity;
+    let minY = Infinity;
+    let maxX = -Infinity;
+    let maxY = -Infinity;
+    for (const part of sel.parts) {
+      if (part.op !== "add") continue;
+      const b = boundsOf(part.shape);
+      if (!b) continue;
+      minX = Math.min(minX, b.x);
+      minY = Math.min(minY, b.y);
+      maxX = Math.max(maxX, b.x + b.w);
+      maxY = Math.max(maxY, b.y + b.h);
+    }
+    if (maxX <= minX || maxY <= minY) return null;
+    return { x: minX, y: minY, w: maxX - minX, h: maxY - minY };
+  }
   if (sel.w <= 0 || sel.h <= 0) return null;
   return { x: sel.x, y: sel.y, w: sel.w, h: sel.h };
 }
@@ -159,6 +188,7 @@ export function containsPoint(sel: Selection, px: number, py: number): boolean {
     return dx * dx + dy * dy <= 1;
   }
   if (sel.type === "polygon") return pointInPolygon(sel.points, px, py);
+  if (sel.type === "compound") return maskCoverage(sel, Math.floor(px), Math.floor(py), 1) > 0;
   return maskContains(sel, px, py);
 }
 
@@ -216,6 +246,39 @@ export function coverageAt(
     }
   }
   return hit / (n * n);
+}
+
+/** Anti-aliased coverage. Compound selections union and subtract in image space. */
+export function maskCoverage(
+  sel: Selection,
+  x: number,
+  y: number,
+  samples = 4,
+): number {
+  if (sel.type !== "compound") return coverageAt(sel, x, y, samples);
+  let acc = 0;
+  for (const part of sel.parts) {
+    const cov = coverageAt(part.shape, x, y, samples);
+    if (part.op === "add") acc = acc + cov - acc * cov;
+    else acc = acc * (1 - cov);
+  }
+  if (acc < 0) return 0;
+  if (acc > 1) return 1;
+  return acc;
+}
+
+export function applySelectionOp(
+  current: Selection | null,
+  shape: Exclude<Selection, { type: "compound" }>,
+  mode: "new" | "add" | "subtract",
+): Selection {
+  if (mode === "new" || !current) return shape;
+  const parts =
+    current.type === "compound"
+      ? current.parts.map((part) => ({ op: part.op, shape: part.shape }))
+      : [{ op: "add" as const, shape: current }];
+  parts.push({ op: mode === "subtract" ? "subtract" : "add", shape });
+  return { type: "compound", parts };
 }
 
 const OPPOSITE: Record<string, HandleId> = {
