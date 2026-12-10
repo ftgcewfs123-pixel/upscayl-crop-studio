@@ -73,6 +73,8 @@ export {
 export type { History } from "./history";
 
 export { buildExportName, sanitizePrefix } from "./names";
+export { countComponents, outlineContours, rasterizeCoverage, rasterizeSelection } from "./outline";
+export type { CoverageGrid } from "./outline";
 export { effectiveScale, outputSize, planScale } from "./scale-plan";
 export type { ScaleStep } from "./scale-plan";
 export { assessScaleRisk } from "./risk";

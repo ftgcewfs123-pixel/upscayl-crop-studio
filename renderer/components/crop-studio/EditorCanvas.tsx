@@ -7,9 +7,11 @@ import {
   type CSSProperties,
 } from "react";
 import {
+  applySelectionOp,
   containsPoint,
   displayScale,
   ellipseFromDrag,
+  rasterizeSelection,
   ellipseHandlePoint,
   fitView,
   handlePoint,
@@ -194,20 +196,7 @@ export const EditorCanvas = forwardRef<
     ctx.clearRect(0, 0, width, height);
     const drawSel = (sel: Selection, active: boolean) => {
       if (sel.type === "compound") {
-        for (const part of sel.parts) {
-          ctx.beginPath();
-          traceSelection(ctx, part.shape, view);
-          ctx.fillStyle =
-            part.op === "subtract"
-              ? "rgba(240, 113, 120, 0.28)"
-              : active
-                ? "rgba(76, 141, 255, 0.28)"
-                : "rgba(76, 141, 255, 0.14)";
-          ctx.strokeStyle = part.op === "subtract" ? "#f07178" : "#8cbcff";
-          ctx.lineWidth = 1.5;
-          ctx.fill();
-          ctx.stroke();
-        }
+        drawUnifiedSelection(ctx, sel, view, active);
         return;
       }
       ctx.beginPath();
@@ -237,8 +226,18 @@ export const EditorCanvas = forwardRef<
       drawSel(asset.selection, false);
     }
     const active = props.assets.find((a) => a.id === props.activeAssetId);
-    if (active) drawSel(active.selection, true);
-    if (draft) drawSel(draft, true);
+    const live =
+      draft &&
+      draft.type !== "compound" &&
+      active &&
+      props.selectMode !== "new"
+        ? applySelectionOp(active.selection, draft, props.selectMode)
+        : null;
+    if (live) drawSel(live, true);
+    else {
+      if (active) drawSel(active.selection, true);
+      if (draft) drawSel(draft, true);
+    }
     if (polygon.length) {
       ctx.beginPath();
       polygon.forEach((p, i) => {
@@ -562,6 +561,72 @@ const plusCursor =
   "url(\"data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='24' height='24'><path d='M10 2h4v8h8v4h-8v8h-4v-8H2v-4h8z' fill='%2322c55e'/></svg>\") 12 12, crosshair";
 const minusCursor =
   "url(\"data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='24' height='24'><path d='M2 10h20v4H2z' fill='%23f07178'/></svg>\") 12 12, crosshair";
+
+function drawUnifiedSelection(
+  ctx: CanvasRenderingContext2D,
+  sel: Selection,
+  view: ViewState,
+  active: boolean,
+) {
+  const grid = rasterizeSelection(sel, 220);
+  if (!grid) return;
+  const canvas = document.createElement("canvas");
+  canvas.width = grid.cols;
+  canvas.height = grid.rows;
+  const gtx = canvas.getContext("2d");
+  if (!gtx) return;
+  const image = gtx.createImageData(grid.cols, grid.rows);
+  const alpha = active ? 96 : 48;
+  for (let i = 0; i < grid.data.length; i++) {
+    const cov = grid.data[i] / 255;
+    image.data[i * 4] = 76;
+    image.data[i * 4 + 1] = 141;
+    image.data[i * 4 + 2] = 255;
+    image.data[i * 4 + 3] = Math.round(cov * alpha);
+  }
+  gtx.putImageData(image, 0, 0);
+  const topLeft = imageToScreen(grid.originX, grid.originY, view);
+  const bottomRight = imageToScreen(
+    grid.originX + grid.stepX * grid.cols,
+    grid.originY + grid.stepY * grid.rows,
+    view,
+  );
+  ctx.drawImage(
+    canvas,
+    topLeft.x,
+    topLeft.y,
+    bottomRight.x - topLeft.x,
+    bottomRight.y - topLeft.y,
+  );
+  const edge = gtx.createImageData(grid.cols, grid.rows);
+  const filledAt = (x: number, y: number) =>
+    x >= 0 &&
+    y >= 0 &&
+    x < grid.cols &&
+    y < grid.rows &&
+    grid.data[y * grid.cols + x] >= 128;
+  for (let y = 0; y < grid.rows; y++) {
+    for (let x = 0; x < grid.cols; x++) {
+      if (!filledAt(x, y)) continue;
+      if (filledAt(x - 1, y) && filledAt(x + 1, y) && filledAt(x, y - 1) && filledAt(x, y + 1)) {
+        continue;
+      }
+      const i = (y * grid.cols + x) * 4;
+      edge.data[i] = 214;
+      edge.data[i + 1] = 230;
+      edge.data[i + 2] = 255;
+      edge.data[i + 3] = 255;
+    }
+  }
+  gtx.putImageData(edge, 0, 0);
+  ctx.drawImage(
+    canvas,
+    topLeft.x,
+    topLeft.y,
+    bottomRight.x - topLeft.x,
+    bottomRight.y - topLeft.y,
+  );
+}
 
 function imageStyle(image: StudioImage, view: ViewState): CSSProperties {
   const scale = displayScale(view);

@@ -6,22 +6,46 @@ export type ParsedProgress = {
   passPercent: number | null;
 };
 
-/** Parse one upscayl-bin stderr chunk. Percentages are the engine's, not a timer. */
-export function parseUpscaylChunk(text: string): ParsedProgress {
-  const line = text || "";
-  if (/error|failed|out of memory|vkAllocate/i.test(line)) {
+function parseOneLine(line: string): ParsedProgress {
+  const text = line.replace(/^\uFEFF/, "").trim();
+  if (!text) return { stage: "load", passPercent: null };
+  if (/out of memory|vkAllocate|couldn't|could not|invalid/i.test(text) || /^error\b/i.test(text)) {
     return { stage: "error", passPercent: null };
   }
-  if (/resiz|sav|writ/i.test(line)) {
-    return { stage: "save", passPercent: null };
-  }
-  const match = line.match(/(\d+(?:\.\d+)?)\s*%/);
-  if (match) {
-    const value = Math.max(0, Math.min(100, Number(match[1])));
+  const percents = text.match(/(\d+(?:\.\d+)?)\s*%/g);
+  if (percents && percents.length) {
+    const last = percents[percents.length - 1].replace("%", "").trim();
+    const value = Math.max(0, Math.min(100, Number(last)));
     return { stage: "upscale", passPercent: value };
   }
-  if (/load|model/i.test(line)) return { stage: "load", passPercent: null };
+  const bare = text.match(/^\d+(?:\.\d+)?$/);
+  if (bare) {
+    const value = Number(bare[0]);
+    if (value >= 0 && value <= 100) return { stage: "upscale", passPercent: value };
+  }
+  if (/resiz|sav|writ/i.test(text)) return { stage: "save", passPercent: null };
+  if (/load|model/i.test(text)) return { stage: "load", passPercent: null };
   return { stage: "load", passPercent: null };
+}
+
+/**
+ * upscayl-bin reprints the percent on one line with CR, especially on Windows.
+ * A single read can contain several updates; the last one is the current percent.
+ */
+export function parseUpscaylChunk(text: string): ParsedProgress {
+  const parts = (text || "").split(/\r\n|\n|\r/);
+  let latest: ParsedProgress = { stage: "load", passPercent: null };
+  let saw = false;
+  for (const part of parts) {
+    if (!part.trim()) continue;
+    const parsed = parseOneLine(part);
+    saw = true;
+    if (parsed.stage === "error") return parsed;
+    if (parsed.passPercent != null || parsed.stage === "save" || !saw) latest = parsed;
+    else if (latest.passPercent == null) latest = parsed;
+  }
+  if (!saw) return parseOneLine(text || "");
+  return latest;
 }
 
 export function stageLabel(stage: ProgressStage, lang: "zh" | "en" = "zh"): string {

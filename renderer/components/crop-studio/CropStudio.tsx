@@ -189,8 +189,12 @@ export default function CropStudio() {
 
   useEffect(() => {
     if (typeof window === "undefined") return;
-    if (window.location.hash !== "#demo-progress") return;
+    const demo =
+      window.location.hash === "#demo-progress" ||
+      window.location.search.includes("demo=progress");
+    if (!demo) return;
     setScale("8");
+    setBusy(true);
     setProg({
       label: "正在高清放大",
       percent: 42,
@@ -1098,6 +1102,52 @@ export default function CropStudio() {
               <button className="crop-action" disabled={busy} onClick={upscaleWhole}>
                 {s.upscaleImage}
               </button>
+              {(prog || busy) && (
+                <div
+                  className="rounded-md border border-[#5b6170] bg-[#12141c] p-2 text-[#f4f4f8]"
+                  data-progress="1"
+                >
+                  <div className="flex items-center justify-between text-[13px] font-medium">
+                    <span>{prog?.error ? s.failed : prog?.label || "正在加载模型"}</span>
+                    <span>{prog?.percent == null ? "" : `${Math.round(prog.percent)}%`}</span>
+                  </div>
+                  {prog?.itemCount && prog.itemCount > 1 && (
+                    <p className="text-[12px] text-[#d5d8e2]">
+                      {prog.item}/{prog.itemCount}
+                      {prog.overall != null ? ` · 总体 ${Math.round(prog.overall)}%` : ""}
+                    </p>
+                  )}
+                  <div
+                    className={`relative mt-2 h-3 overflow-hidden rounded bg-[#3a4154] ${
+                      prog?.percent == null && !prog?.error ? "progress-indeterminate" : ""
+                    }`}
+                  >
+                    <div
+                      className="h-full rounded bg-[#4c8dff]"
+                      style={{
+                        width: `${prog?.error ? 100 : Math.max(0, Math.min(100, prog?.percent ?? 0))}%`,
+                        background: prog?.error ? "#ff5c5c" : "#4c8dff",
+                      }}
+                    />
+                  </div>
+                  {prog?.error && (
+                    <p className="mt-1 whitespace-pre-wrap text-[12px] text-[#ffb4b4]">{prog.error}</p>
+                  )}
+                  {busy && (
+                    <button
+                      className="mt-2 rounded-md border border-[#f07178] px-2 py-1 text-[12px] text-[#ffb4b4]"
+                      onClick={() => {
+                        if (hasElectron()) window.electron.send(ELECTRON_COMMANDS.STOP);
+                        setBusy(false);
+                        setProg({ label: "已取消", percent: null, overall: null, stage: "cancel" });
+                        setStatus("已取消");
+                      }}
+                    >
+                      {s.cancel}
+                    </button>
+                  )}
+                </div>
+              )}
               <button
                 className="crop-action"
                 disabled={busy || !activeAsset}
@@ -1112,40 +1162,6 @@ export default function CropStudio() {
               >
                 {s.upscaleAll}
               </button>
-              {prog && (
-                <div className="rounded-md border border-[#2c2c34] p-2" data-progress="1">
-                  <div className="flex items-center justify-between text-[11px]">
-                    <span>{prog.error ? s.failed : prog.label}</span>
-                    <span>{prog.percent == null ? "" : `${Math.round(prog.percent)}%`}</span>
-                  </div>
-                  {prog.itemCount && prog.itemCount > 1 && (
-                    <p className="text-[11px] text-[#9a9aa8]">
-                      {prog.item}/{prog.itemCount}
-                      {prog.overall != null ? ` · ${Math.round(prog.overall)}%` : ""}
-                    </p>
-                  )}
-                  <div className={`mt-1 h-1.5 overflow-hidden rounded bg-[#111] ${prog.percent == null && !prog.error ? "progress-indeterminate" : ""}`}>
-                    <div
-                      className="h-full bg-[#4c8dff]"
-                      style={{ width: `${prog.error ? 100 : prog.percent ?? 40}%`, background: prog.error ? "#f07178" : undefined }}
-                    />
-                  </div>
-                  {prog.error && <p className="mt-1 whitespace-pre-wrap text-[11px] text-[#f07178]">{prog.error}</p>}
-                </div>
-              )}
-              {busy && (
-                <button
-                  className="rounded-md border border-[#f07178] px-2 py-1 text-[#f07178]"
-                  onClick={() => {
-                    if (hasElectron()) window.electron.send(ELECTRON_COMMANDS.STOP);
-                    setBusy(false);
-                    setProg({ label: "已取消", percent: null, overall: null, stage: "cancel" });
-                    setStatus("已取消");
-                  }}
-                >
-                  {s.cancel}
-                </button>
-              )}
 
               <div className="mt-1 border-t border-[#2c2c34] pt-3">
                 <div className="mb-2 text-[11px] uppercase tracking-wider text-[#9a9aa6]">
@@ -1270,7 +1286,7 @@ export default function CropStudio() {
               <img src="./icon.png" alt="" className="h-12 w-12 rounded-lg" />
               <div>
                 <p className="text-base font-semibold">图锐高清工作台</p>
-                <p className="text-[12px] text-[#9a9aa8]">TuRui Studio 1.1.0</p>
+                <p className="text-[12px] text-[#9a9aa8]">TuRui Studio 1.1.1</p>
               </div>
             </div>
             <p>本程序基于 Upscayl v2.15.1 修改，遵循 AGPL-3.0。上游：https://github.com/upscayl/upscayl</p>
