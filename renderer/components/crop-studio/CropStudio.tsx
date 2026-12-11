@@ -7,10 +7,14 @@ import {
   applySelectionOp,
   assessScaleRisk,
   autoSplitAlpha,
+  boundsOf,
   canRedo,
   canUndo,
   cropRGBA,
   effectiveScale,
+  hdOutputName,
+  scaleSelection,
+  translateSelection,
   historyInit,
   historyPush,
   historyRedo,
@@ -37,6 +41,10 @@ import { t, type Lang } from "./strings";
 
 type Snap = { assets: StudioAsset[]; activeAssetId: string | null };
 
+type StudioTheme = "black" | "white" | "gray";
+
+const THEME_KEY = "turui-studio-theme";
+
 const MODEL_LABEL: Record<string, string> = {
   "upscayl-standard-4x": "标准 Standard",
   "upscayl-lite-4x": "轻量 Lite",
@@ -49,6 +57,11 @@ const MODEL_LABEL: Record<string, string> = {
 
 function hasElectron() {
   return typeof window !== "undefined" && !!window.electron?.invoke;
+}
+
+function parentDir(filePath: string): string {
+  const slash = Math.max(filePath.lastIndexOf("/"), filePath.lastIndexOf("\\"));
+  return slash > 0 ? filePath.slice(0, slash) : filePath;
 }
 
 async function sourceThumb(url: string, width: number, height: number) {
@@ -101,29 +114,40 @@ function downloadPng(data: Uint8Array, width: number, height: number, filename: 
 
 async function thumbFromPixels(
   url: string,
-  width: number,
-  height: number,
+  _width: number,
+  _height: number,
   selection: Selection,
 ) {
-  if (width * height > 6_000_000) return "";
-  const pixels = await rasterize(url, width, height);
-  const cropped = cropRGBA(pixels, width, height, selection, { padding: 0 });
-  if (!cropped || !cropped.width) return "";
+  const box = boundsOf(selection);
+  if (!box || box.w < 1 || box.h < 1) return "";
+  const image = await loadImage(url);
+  const left = Math.max(0, box.x);
+  const top = Math.max(0, box.y);
+  const bw = Math.max(1, box.w);
+  const bh = Math.max(1, box.h);
+  const fit = Math.min(1, 160 / bw, 160 / bh);
   const canvas = document.createElement("canvas");
-  canvas.width = cropped.width;
-  canvas.height = cropped.height;
-  const ctx = canvas.getContext("2d");
+  canvas.width = Math.max(1, Math.round(bw * fit));
+  canvas.height = Math.max(1, Math.round(bh * fit));
+  const ctx = canvas.getContext("2d", { willReadFrequently: true });
   if (!ctx) return "";
+  ctx.drawImage(image, left, top, bw, bh, 0, 0, canvas.width, canvas.height);
+  const pixels = ctx.getImageData(0, 0, canvas.width, canvas.height).data;
+  const local = scaleSelection(translateSelection(selection, -left, -top), fit);
+  const cropped = cropRGBA(pixels, canvas.width, canvas.height, local, {
+    samples: 2,
+    padding: 0,
+  });
+  if (!cropped || !cropped.width) return "";
+  const sheet = document.createElement("canvas");
+  sheet.width = cropped.width;
+  sheet.height = cropped.height;
+  const sheetCtx = sheet.getContext("2d");
+  if (!sheetCtx) return "";
   const copy = new Uint8ClampedArray(cropped.data.length);
   copy.set(cropped.data);
-  ctx.putImageData(new ImageData(copy, cropped.width, cropped.height), 0, 0);
-  const max = 144;
-  const scale = Math.min(1, max / cropped.width, max / cropped.height);
-  const out = document.createElement("canvas");
-  out.width = Math.max(1, Math.round(cropped.width * scale));
-  out.height = Math.max(1, Math.round(cropped.height * scale));
-  out.getContext("2d")?.drawImage(canvas, 0, 0, out.width, out.height);
-  return out.toDataURL("image/png");
+  sheetCtx.putImageData(new ImageData(copy, cropped.width, cropped.height), 0, 0);
+  return sheet.toDataURL("image/png");
 }
 
 export default function CropStudio() {
@@ -131,6 +155,7 @@ export default function CropStudio() {
   const customModels = useAtomValue(customModelIdsAtom);
   const setModelIds = useSetAtom(customModelIdsAtom);
   const [lang, setLang] = useState<Lang>("zh");
+  const [theme, setTheme] = useState<StudioTheme>("black");
   const s = t(lang);
   const [images, setImages] = useState<StudioImage[]>([]);
   const [activeImageId, setActiveImageId] = useState<string | null>(null);
@@ -189,10 +214,72 @@ export default function CropStudio() {
 
   useEffect(() => {
     if (typeof window === "undefined") return;
+    if (window.location.search.includes("demo=about")) setAboutOpen(true);
+    const asked = new URLSearchParams(window.location.search).get("theme");
+    if (asked === "black" || asked === "white" || asked === "gray") {
+      setTheme(asked);
+      return;
+    }
+    const saved = window.localStorage.getItem(THEME_KEY);
+    if (saved === "black" || saved === "white" || saved === "gray") setTheme(saved);
+  }, []);
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
     const demo =
       window.location.hash === "#demo-progress" ||
       window.location.search.includes("demo=progress");
     if (!demo) return;
+    const canvas = document.createElement("canvas");
+    canvas.width = 640;
+    canvas.height = 400;
+    const ctx = canvas.getContext("2d");
+    if (ctx) {
+      ctx.fillStyle = "#2f6fad";
+      ctx.fillRect(0, 0, 640, 400);
+      ctx.fillStyle = "#f4d35e";
+      ctx.beginPath();
+      ctx.arc(220, 160, 70, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = "#ffffff";
+      ctx.fillRect(360, 220, 160, 90);
+    }
+    const id = "demo-image";
+    setImages([
+      {
+        id,
+        name: "风景 原图.png",
+        width: 640,
+        height: 400,
+        url: canvas.toDataURL("image/png"),
+        dir: "D:\\图 片\\示例",
+      },
+    ]);
+    setActiveImageId(id);
+    setOutputDir("D:\\图 片\\示例");
+    setHistory(
+      historyInit({
+        assets: [
+          {
+            id: "demo-asset",
+            sourceId: id,
+            name: "素材 1",
+            selection: {
+              type: "compound",
+              parts: [
+                { op: "add", shape: { type: "rect", x: 80, y: 60, w: 280, h: 180 } },
+                { op: "add", shape: { type: "rect", x: 260, y: 150, w: 220, h: 150 } },
+                {
+                  op: "subtract",
+                  shape: { type: "ellipse", cx: 300, cy: 190, rx: 46, ry: 34 },
+                },
+              ],
+            },
+          },
+        ],
+        activeAssetId: "demo-asset",
+      }),
+    );
     setScale("8");
     setBusy(true);
     setProg({
@@ -239,6 +326,12 @@ export default function CropStudio() {
 
   useEffect(() => {
     if (hasElectron()) return;
+    if (
+      window.location.hash === "#demo-progress" ||
+      window.location.search.includes("demo=progress")
+    ) {
+      return;
+    }
     const url =
       window.location.protocol === "file:"
         ? "./demo-sprites.png"
@@ -315,7 +408,20 @@ export default function CropStudio() {
     };
   }, [tool]);
 
+  const thumbTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const thumbPending = useRef<Map<string, StudioAsset>>(new Map());
   function refreshThumb(asset: StudioAsset) {
+    thumbPending.current.set(asset.id, asset);
+    if (thumbTimer.current) clearTimeout(thumbTimer.current);
+    thumbTimer.current = setTimeout(() => {
+      const batch = Array.from(thumbPending.current.values());
+      thumbPending.current.clear();
+      batch.forEach((item) => {
+        void refreshThumbNow(item);
+      });
+    }, 280);
+  }
+  async function refreshThumbNow(asset: StudioAsset) {
     const source = images.find((item) => item.id === asset.sourceId);
     if (!source) return;
     const run = async () => {
@@ -371,6 +477,7 @@ export default function CropStudio() {
         height: number;
         thumb: string;
         url: string;
+        dir?: string;
       }) => ({
         id: crypto.randomUUID(),
         name: item.name,
@@ -379,10 +486,13 @@ export default function CropStudio() {
         path: item.path,
         url: item.url,
         thumb: item.thumb,
+        dir: item.dir || parentDir(item.path),
       }),
     );
     setImages((prev) => [...prev, ...mapped]);
     setActiveImageId(mapped[0].id);
+    const folder = mapped[mapped.length - 1]?.dir;
+    if (folder) setOutputDir(folder);
   }
 
   async function importFiles(list: FileList | null) {
@@ -391,17 +501,23 @@ export default function CropStudio() {
     for (const file of Array.from(list)) {
       const url = URL.createObjectURL(file);
       const decoded = await loadImage(url);
+      const filePath = (file as File & { path?: string }).path;
+      const dir = filePath ? parentDir(filePath) : undefined;
       mapped.push({
         id: crypto.randomUUID(),
         name: file.name,
         width: decoded.naturalWidth,
         height: decoded.naturalHeight,
         url,
+        path: filePath,
+        dir,
         thumb: await sourceThumb(url, decoded.naturalWidth, decoded.naturalHeight),
       });
     }
     setImages((prev) => [...prev, ...mapped]);
     setActiveImageId(mapped[0].id);
+    const folder = mapped[mapped.length - 1]?.dir;
+    if (folder) setOutputDir(folder);
   }
 
   async function chooseDir() {
@@ -425,6 +541,17 @@ export default function CropStudio() {
       outputDir,
       prefix,
     };
+  }
+
+  async function recoverUnwritable(error: unknown): Promise<boolean> {
+    if (!String(error).includes("OUTPUT_NOT_WRITABLE")) return false;
+    setStatus(s.notWritable);
+    const dir = await window.electron.invoke(CROP_COMMANDS.SELECT_OUTPUT);
+    if (dir) {
+      setOutputDir(dir);
+      setStatus(s.notWritable);
+    }
+    return true;
   }
 
   async function upscaleWhole() {
@@ -462,9 +589,13 @@ export default function CropStudio() {
       setStatus(s.upscaled + " " + result.name);
       setProg({ label: s.done, percent: 100, overall: 100, stage: "done" });
     } catch (error) {
-      const message = String(error);
-      setStatus(message);
-      setProg({ label: s.failed, percent: null, overall: null, stage: "error", error: message });
+      if (await recoverUnwritable(error)) {
+        setProg({ label: s.notWritable, percent: null, overall: null, stage: "error" });
+      } else {
+        const message = String(error);
+        setStatus(message);
+        setProg({ label: s.failed, percent: null, overall: null, stage: "error", error: message });
+      }
     } finally {
       setBusy(false);
     }
@@ -492,6 +623,8 @@ export default function CropStudio() {
           prefix,
           index: index + 1,
           assetId: asset.id,
+          sourcePath: source.path,
+          scale: effectiveScale(Number(scale), doubleUp),
         };
       })
       .filter(Boolean);
@@ -518,9 +651,13 @@ export default function CropStudio() {
       setStatus(`${s.upscaled} ${added.length}`);
       setProg({ label: s.done, percent: 100, overall: 100, stage: "done", item: added.length, itemCount: jobs.length });
     } catch (error) {
-      const message = String(error);
-      setStatus(message);
-      setProg({ label: s.failed, percent: null, overall: null, stage: "error", error: message });
+      if (await recoverUnwritable(error)) {
+        setProg({ label: s.notWritable, percent: null, overall: null, stage: "error" });
+      } else {
+        const message = String(error);
+        setStatus(message);
+        setProg({ label: s.failed, percent: null, overall: null, stage: "error", error: message });
+      }
     } finally {
       setBusy(false);
     }
@@ -548,6 +685,8 @@ export default function CropStudio() {
             outputDir,
             prefix,
             index: index + 1,
+            sourcePath: source.path,
+            scale: 1,
           };
         })
         .filter(Boolean);
@@ -569,7 +708,7 @@ export default function CropStudio() {
             : await window.electron.invoke(CROP_COMMANDS.EXPORT_BATCH, { jobs });
         setStatus(`${s.exported} ${result.paths.length}`);
       } catch (error) {
-        setStatus(String(error));
+        if (!(await recoverUnwritable(error))) setStatus(String(error));
       } finally {
         setBusy(false);
       }
@@ -587,7 +726,7 @@ export default function CropStudio() {
         padding,
       });
       if (!cropped?.width) continue;
-      const name = `${prefix}${String(index + 1).padStart(3, "0")}.png`;
+      const name = hdOutputName(source.name, 1, "png", index);
       downloadPng(cropped.data, cropped.width, cropped.height, name);
     }
     setStatus(s.exported);
@@ -663,12 +802,15 @@ export default function CropStudio() {
   }
 
   return (
-    <div className="flex h-screen w-screen flex-col overflow-hidden bg-[#141418] text-[#ececf1]">
-      <header className="flex h-12 shrink-0 items-center gap-1 border-b border-[#2c2c34] bg-[#1c1c22] px-2">
+    <div
+      data-theme={theme}
+      className="crop-studio flex h-screen w-screen flex-col overflow-hidden bg-[var(--cs-bg)] text-[var(--cs-text)]"
+    >
+      <header className="flex h-12 shrink-0 items-center gap-1 border-b border-[var(--cs-border)] bg-[var(--cs-header)] px-2">
         <img src="./icon.png" alt="" className="mr-2 h-7 w-7 rounded-md" />
         <div className="mr-2 flex flex-col leading-tight">
           <span className="text-[13px] font-semibold tracking-wide">{s.app}</span>
-          <span className="text-[10px] text-[#8d8d9a]">{s.appEn}</span>
+          <span className="text-[10px] text-[var(--cs-faint)]">{s.appEn}</span>
         </div>
         <ToolButton
           active={tool === "select"}
@@ -725,7 +867,7 @@ export default function CropStudio() {
         >
           <PolyIcon />
         </ToolButton>
-        <span className="mx-1 h-5 w-px bg-[#34343e]" />
+        <span className="mx-1 h-5 w-px bg-[var(--cs-line)]" />
         <ToolButton
           active={false}
           title={s.undo}
@@ -752,7 +894,7 @@ export default function CropStudio() {
         >
           <FitIcon />
         </ToolButton>
-        <span className="mx-1 h-5 w-px bg-[#34343e]" />
+        <span className="mx-1 h-5 w-px bg-[var(--cs-line)]" />
         <ToolButton
           active={false}
           title={s.panels}
@@ -777,7 +919,7 @@ export default function CropStudio() {
         >
           <PanelIcon flip />
         </ToolButton>
-        <div className="ml-auto flex items-center gap-2 text-[11px] text-[#b7b7c2]">
+        <div className="ml-auto flex items-center gap-2 text-[11px] text-[var(--cs-subtle)]">
           <span>
             {s.zoom} {zoom}%
           </span>
@@ -786,20 +928,37 @@ export default function CropStudio() {
               {image.width}×{image.height}
             </span>
           )}
+          <label className="flex items-center gap-1">
+            <select
+              data-theme-select="1"
+              aria-label={s.theme}
+              className="crop-field crop-field-inline"
+              value={theme}
+              onChange={(event) => {
+                const next = event.target.value as StudioTheme;
+                setTheme(next);
+                window.localStorage.setItem(THEME_KEY, next);
+              }}
+            >
+              <option value="black">{s.themeBlack}</option>
+              <option value="white">{s.themeWhite}</option>
+              <option value="gray">{s.themeGray}</option>
+            </select>
+          </label>
           <button
-            className="rounded-md px-2 py-1 hover:bg-[#2a2a32]"
+            className="rounded-md px-2 py-1 hover:bg-[var(--cs-hover)]"
             onClick={() => setAboutOpen(true)}
           >
             {s.about}
           </button>
           <button
-            className="rounded-md px-2 py-1 hover:bg-[#2a2a32]"
+            className="rounded-md px-2 py-1 hover:bg-[var(--cs-hover)]"
             onClick={() => setLang((value) => (value === "zh" ? "en" : "zh"))}
           >
             {s.lang}
           </button>
           <button
-            className="rounded-md px-2 py-1 hover:bg-[#2a2a32]"
+            className="rounded-md px-2 py-1 hover:bg-[var(--cs-hover)]"
             onClick={() => {
               if (window.location.protocol === "file:") {
                 window.location.href = "./classic.html";
@@ -821,15 +980,15 @@ export default function CropStudio() {
             minSize={12}
             collapsible
             collapsedSize={0}
-            className="bg-[#1a1a20]"
+            className="bg-[var(--cs-panel)]"
           >
             <aside className="flex h-full flex-col">
-              <div className="flex items-center justify-between border-b border-[#2c2c34] px-3 py-2">
-                <span className="text-[11px] uppercase tracking-wider text-[#9a9aa6]">
+              <div className="flex items-center justify-between border-b border-[var(--cs-border)] px-3 py-2">
+                <span className="text-[11px] uppercase tracking-wider text-[var(--cs-label)]">
                   {s.sources}
                 </span>
                 <button
-                  className="rounded-md bg-[#4c8dff] px-2 py-1 text-[11px] font-medium text-white"
+                  className="rounded-md bg-[var(--cs-accent)] px-2 py-1 text-[11px] font-medium text-white"
                   onClick={() =>
                     hasElectron() ? importElectron() : fileRef.current?.click()
                   }
@@ -847,7 +1006,7 @@ export default function CropStudio() {
               </div>
               <div className="crop-scroll min-h-0 flex-1 overflow-auto p-2">
                 {images.length === 0 && (
-                  <p className="px-1 text-[12px] leading-relaxed text-[#8e8e9a]">
+                  <p className="px-1 text-[12px] leading-relaxed text-[var(--cs-muted)]">
                     {s.noImage}
                   </p>
                 )}
@@ -856,31 +1015,31 @@ export default function CropStudio() {
                     key={item.id}
                     className={`mb-1 flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left ${
                       item.id === activeImageId
-                        ? "bg-[#2a3348]"
-                        : "hover:bg-[#24242c]"
+                        ? "bg-[var(--cs-selected)]"
+                        : "hover:bg-[var(--cs-row)]"
                     }`}
                     onClick={() => setActiveImageId(item.id)}
                   >
                     {item.thumb ? (
                       <img alt="" src={item.thumb} className="h-10 w-10 rounded object-contain" />
                     ) : (
-                      <span className="flex h-10 w-10 items-center justify-center rounded bg-[#111] text-[10px] text-[#888]">
+                      <span className="flex h-10 w-10 items-center justify-center rounded bg-[var(--cs-thumb)] text-[10px] text-[var(--cs-faint)]">
                         IMG
                       </span>
                     )}
                     <span className="min-w-0">
                       <span className="block truncate text-[12px]">{item.name}</span>
-                      <span className="block text-[10px] text-[#8a8a96]">
+                      <span className="block text-[10px] text-[var(--cs-faint)]">
                         {item.parentId ? s.child : s.original} · {item.width}×{item.height}
                       </span>
                     </span>
                   </button>
                 ))}
-                <div className="mt-3 px-1 text-[11px] uppercase tracking-wider text-[#9a9aa6]">
+                <div className="mt-3 px-1 text-[11px] uppercase tracking-wider text-[var(--cs-label)]">
                   {s.assets}
                 </div>
                 {visible.length === 0 && (
-                  <p className="px-1 pt-2 text-[12px] leading-relaxed text-[#8e8e9a]">
+                  <p className="px-1 pt-2 text-[12px] leading-relaxed text-[var(--cs-muted)]">
                     {s.noAssets}
                   </p>
                 )}
@@ -888,7 +1047,7 @@ export default function CropStudio() {
                   <div
                     key={asset.id}
                     className={`mt-1 flex items-center gap-2 rounded-md px-2 py-1 ${
-                      asset.id === activeAssetId ? "bg-[#2a3348]" : "hover:bg-[#24242c]"
+                      asset.id === activeAssetId ? "bg-[var(--cs-selected)]" : "hover:bg-[var(--cs-row)]"
                     }`}
                   >
                     <button
@@ -904,15 +1063,15 @@ export default function CropStudio() {
                         <img
                           alt=""
                           src={asset.thumb}
-                          className="h-10 w-10 rounded bg-[#111] object-contain"
+                          className="h-10 w-10 rounded bg-[var(--cs-thumb)] object-contain"
                         />
                       ) : (
-                        <span className="h-10 w-10 rounded bg-[#111]" />
+                        <span className="h-10 w-10 rounded bg-[var(--cs-thumb)]" />
                       )}
                       <span className="truncate text-[12px]">{asset.name}</span>
                     </button>
                     <button
-                      className="text-[11px] text-[#f07178]"
+                      className="text-[11px] text-[var(--cs-danger)]"
                       onClick={() =>
                         setHistory((h) =>
                           historyPush(h, {
@@ -1023,7 +1182,7 @@ export default function CropStudio() {
                 }}
               />
               {parent && (
-                <label className="absolute bottom-3 left-1/2 flex w-[min(420px,80%)] -translate-x-1/2 items-center gap-2 rounded-full bg-[#111118cc] px-3 py-1.5 text-[11px] backdrop-blur">
+                <label className="absolute bottom-3 left-1/2 flex w-[min(420px,80%)] -translate-x-1/2 items-center gap-2 rounded-full bg-[var(--cs-compare)] px-3 py-1.5 text-[11px] backdrop-blur">
                   <input
                     type="checkbox"
                     checked={showCompare}
@@ -1049,7 +1208,7 @@ export default function CropStudio() {
             minSize={16}
             collapsible
             collapsedSize={0}
-            className="bg-[#1a1a20]"
+            className="bg-[var(--cs-panel)]"
           >
             <aside className="crop-scroll flex h-full flex-col gap-3 overflow-auto p-3 text-[12px]">
               <Field label={s.model}>
@@ -1079,7 +1238,7 @@ export default function CropStudio() {
                   />
                   {risk.warn && (
                     <span className="risk-wrap relative" data-risk="1">
-                      <svg className="h-4 w-4 text-red-500" viewBox="0 0 24 24" fill="currentColor" aria-label="scale-risk">
+                      <svg className="risk-icon h-4 w-4" viewBox="0 0 24 24" fill="currentColor" aria-label="scale-risk">
                         <path d="M9.836 3.244c.963-1.665 3.365-1.665 4.328 0l8.967 15.504c.963 1.667-.24 3.752-2.165 3.752H3.034c-1.926 0-3.128-2.085-2.165-3.752ZM12 8.5a.75.75 0 0 0-.75.75v4.5a.75.75 0 0 0 1.5 0v-4.5A.75.75 0 0 0 12 8.5Zm1 9a1 1 0 1 0-2 0 1 1 0 0 0 2 0Z" />
                       </svg>
                       <span className="risk-tip" role="tooltip">
@@ -1088,23 +1247,23 @@ export default function CropStudio() {
                     </span>
                   )}
                 </div>
-                <label className="mt-1 flex items-center gap-2 text-[11px] text-[#b7b7c2]">
+                <label className="mt-1 flex items-center gap-2 text-[11px] text-[var(--cs-subtle)]">
                   <input type="checkbox" checked={doubleUp} onChange={(event) => setDoubleUp(event.target.checked)} />
                   {s.doubleUp}
                 </label>
                 {sized && (
-                  <p className="mt-1 text-[11px] text-[#9a9aa8]">
+                  <p className="mt-1 text-[11px] text-[var(--cs-muted)]">
                     {sized.width} × {sized.height}
                   </p>
                 )}
               </Field>
-              <p className="text-[11px] leading-relaxed text-[#9a9aa8]">{s.hintUpscale}</p>
+              <p className="text-[11px] leading-relaxed text-[var(--cs-muted)]">{s.hintUpscale}</p>
               <button className="crop-action" disabled={busy} onClick={upscaleWhole}>
                 {s.upscaleImage}
               </button>
               {(prog || busy) && (
                 <div
-                  className="rounded-md border border-[#5b6170] bg-[#12141c] p-2 text-[#f4f4f8]"
+                  className="rounded-md border border-[var(--cs-progress-border)] bg-[var(--cs-progress-bg)] p-2 text-[var(--cs-progress-text)]"
                   data-progress="1"
                 >
                   <div className="flex items-center justify-between text-[13px] font-medium">
@@ -1112,30 +1271,30 @@ export default function CropStudio() {
                     <span>{prog?.percent == null ? "" : `${Math.round(prog.percent)}%`}</span>
                   </div>
                   {prog?.itemCount && prog.itemCount > 1 && (
-                    <p className="text-[12px] text-[#d5d8e2]">
+                    <p className="text-[12px] text-[var(--cs-progress-sub)]">
                       {prog.item}/{prog.itemCount}
                       {prog.overall != null ? ` · 总体 ${Math.round(prog.overall)}%` : ""}
                     </p>
                   )}
                   <div
-                    className={`relative mt-2 h-3 overflow-hidden rounded bg-[#3a4154] ${
+                    className={`relative mt-2 h-3 overflow-hidden rounded bg-[var(--cs-progress-track)] ${
                       prog?.percent == null && !prog?.error ? "progress-indeterminate" : ""
                     }`}
                   >
                     <div
-                      className="h-full rounded bg-[#4c8dff]"
+                      className="h-full rounded bg-[var(--cs-accent)]"
                       style={{
                         width: `${prog?.error ? 100 : Math.max(0, Math.min(100, prog?.percent ?? 0))}%`,
-                        background: prog?.error ? "#ff5c5c" : "#4c8dff",
+                        background: prog?.error ? "var(--cs-progress-error)" : "var(--cs-progress-fill)",
                       }}
                     />
                   </div>
                   {prog?.error && (
-                    <p className="mt-1 whitespace-pre-wrap text-[12px] text-[#ffb4b4]">{prog.error}</p>
+                    <p className="mt-1 whitespace-pre-wrap text-[12px] text-[var(--cs-danger-text)]">{prog.error}</p>
                   )}
                   {busy && (
                     <button
-                      className="mt-2 rounded-md border border-[#f07178] px-2 py-1 text-[12px] text-[#ffb4b4]"
+                      className="mt-2 rounded-md border border-[var(--cs-danger)] px-2 py-1 text-[12px] text-[var(--cs-danger-text)]"
                       onClick={() => {
                         if (hasElectron()) window.electron.send(ELECTRON_COMMANDS.STOP);
                         setBusy(false);
@@ -1163,8 +1322,8 @@ export default function CropStudio() {
                 {s.upscaleAll}
               </button>
 
-              <div className="mt-1 border-t border-[#2c2c34] pt-3">
-                <div className="mb-2 text-[11px] uppercase tracking-wider text-[#9a9aa6]">
+              <div className="mt-1 border-t border-[var(--cs-border)] pt-3">
+                <div className="mb-2 text-[11px] uppercase tracking-wider text-[var(--cs-label)]">
                   {s.autosplit}
                 </div>
                 <Num label={s.threshold} value={threshold} min={0} max={255} onChange={setThreshold} />
@@ -1181,7 +1340,7 @@ export default function CropStudio() {
                 </button>
               </div>
 
-              <div className="border-t border-[#2c2c34] pt-3">
+              <div className="border-t border-[var(--cs-border)] pt-3">
                 <Num label={s.padding} value={padding} min={0} max={256} onChange={setPadding} />
                 <Field label={s.format}>
                   <select
@@ -1197,12 +1356,12 @@ export default function CropStudio() {
                   </select>
                 </Field>
                 {format === "jpg" && (
-                  <p className="mt-1 text-[11px] text-[#f0c674]">{s.jpgWarn}</p>
+                  <p className="mt-1 text-[11px] text-[var(--cs-warn)]">{s.jpgWarn}</p>
                 )}
                 <Field label={s.outDir}>
                   <div className="flex gap-1">
                     <input className="crop-field" readOnly value={outputDir} placeholder="—" />
-                    <button className="shrink-0 rounded-md bg-[#2a2a32] px-2" onClick={chooseDir}>
+                    <button className="shrink-0 rounded-md bg-[var(--cs-hover)] px-2" onClick={chooseDir}>
                       {s.chooseDir}
                     </button>
                   </div>
@@ -1230,7 +1389,7 @@ export default function CropStudio() {
                 </button>
               </div>
 
-              <details className="border-t border-[#2c2c34] pt-2 text-[11px] text-[#9a9aa8]">
+              <details className="border-t border-[var(--cs-border)] pt-2 text-[11px] text-[var(--cs-muted)]">
                 <summary className="cursor-pointer">{s.advanced}</summary>
                 <label className="mt-2 block">
                   {s.gpu}
@@ -1244,7 +1403,7 @@ export default function CropStudio() {
                 <p className="mt-2">compression 0 · tile auto · TTA off</p>
               </details>
               {status && (
-                <p className="whitespace-pre-wrap break-all text-[11px] leading-relaxed text-[#c5c5d0]">
+                <p className="whitespace-pre-wrap break-all text-[11px] leading-relaxed text-[var(--cs-body)]">
                   {status}
                 </p>
               )}
@@ -1254,7 +1413,7 @@ export default function CropStudio() {
       </div>
       {menu && (
         <div
-          className="fixed z-50 min-w-[160px] rounded-md border border-[#3a3a44] bg-[#1c1c22] p-1 text-[12px] shadow-lg"
+          className="fixed z-50 min-w-[160px] rounded-md border border-[var(--cs-menu-border)] bg-[var(--cs-header)] p-1 text-[12px] shadow-lg"
           style={{ left: menu.x, top: menu.y }}
           data-selection-menu="1"
           onMouseLeave={() => setMenu(null)}
@@ -1268,7 +1427,7 @@ export default function CropStudio() {
           ).map(([mode, label]) => (
             <button
               key={mode}
-              className="block w-full rounded px-2 py-1 text-left hover:bg-[#2a3348]"
+              className="block w-full rounded px-2 py-1 text-left hover:bg-[var(--cs-selected)]"
               onClick={() => {
                 setSelectMode(mode);
                 setMenu(null);
@@ -1281,17 +1440,17 @@ export default function CropStudio() {
       )}
       {aboutOpen && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50" data-about="1">
-          <div className="max-w-md rounded-lg border border-[#3a3a44] bg-[#1c1c22] p-5 text-[13px] leading-relaxed">
+          <div className="max-w-md rounded-lg border border-[var(--cs-menu-border)] bg-[var(--cs-header)] p-5 text-[13px] leading-relaxed">
             <div className="mb-3 flex items-center gap-3">
               <img src="./icon.png" alt="" className="h-12 w-12 rounded-lg" />
               <div>
                 <p className="text-base font-semibold">图锐高清工作台</p>
-                <p className="text-[12px] text-[#9a9aa8]">TuRui Studio 1.1.1</p>
+                <p className="text-[12px] text-[var(--cs-muted)]">TuRui Studio 1.1.2</p>
               </div>
             </div>
             <p>本程序基于 Upscayl v2.15.1 修改，遵循 AGPL-3.0。上游：https://github.com/upscayl/upscayl</p>
             <p className="mt-2">AI 模型与 upscayl-bin 仍使用 Upscayl 随附的文件，许可见 Real-ESRGAN_LICENSE.txt 与各模型作者声明。本程序不重新许可这些模型。</p>
-            <button className="mt-4 rounded-md bg-[#4c8dff] px-3 py-1 text-white" onClick={() => setAboutOpen(false)}>
+            <button className="mt-4 rounded-md bg-[var(--cs-accent)] px-3 py-1 text-white" onClick={() => setAboutOpen(false)}>
               关闭
             </button>
           </div>
@@ -1309,7 +1468,7 @@ function Field({
   children: ReactNode;
 }) {
   return (
-    <label className="mt-2 block text-[11px] text-[#b7b7c2]">
+    <label className="mt-2 block text-[11px] text-[var(--cs-subtle)]">
       {label}
       <div className="mt-1">{children}</div>
     </label>
@@ -1330,7 +1489,7 @@ function Num({
   onChange: (value: number) => void;
 }) {
   return (
-    <label className="mt-2 block text-[11px] text-[#b7b7c2]">
+    <label className="mt-2 block text-[11px] text-[var(--cs-subtle)]">
       <span className="mb-1 block whitespace-nowrap">{label}</span>
       <input
         className="crop-field"
@@ -1362,11 +1521,12 @@ function ToolButton({
   return (
     <button
       title={title}
+      data-tip={title}
       disabled={disabled}
       onClick={onClick}
       onContextMenu={onContextMenu}
-      className={`flex h-8 w-8 items-center justify-center rounded-md ${
-        active ? "bg-[#4c8dff] text-white" : "text-[#d5d5de] hover:bg-[#2a2a32]"
+      className={`cs-has-tip flex h-8 w-8 items-center justify-center rounded-md ${
+        active ? "bg-[var(--cs-accent)] text-white" : "text-[var(--cs-icon)] hover:bg-[var(--cs-hover)]"
       } disabled:opacity-30`}
     >
       {children}

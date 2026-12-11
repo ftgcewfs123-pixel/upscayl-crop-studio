@@ -7,9 +7,11 @@ import sharp from "sharp";
 import { CROP_COMMANDS } from "../../common/crop-commands";
 import { MODELS } from "../../common/models-list";
 import {
-  buildExportName,
+  boundsOf,
   cropRGBA,
   autoSplitAlpha,
+  scaleSelection,
+  translateSelection,
   type Selection,
 } from "../../crop-core";
 import { getMainWindow } from "../main-window";
@@ -17,6 +19,7 @@ import { modelsPath } from "../utils/get-resource-paths";
 import { savedCustomModelsPath, setStopped, stopped } from "../utils/config-variables";
 import { upscaleFileToScale } from "../utils/alpha-upscale";
 import { exportCroppedFile } from "../utils/export-cropped";
+import { allocateHdPath, assertWritable } from "../utils/output-path";
 import type { ImageFormat } from "../types/types";
 
 sharp.cache(false);
@@ -29,6 +32,8 @@ type ExportJob = {
   outputDir: string;
   prefix: string;
   index: number;
+  scale?: number;
+  sourcePath?: string;
 };
 
 function sendProgress(message: string, extra: Record<string, unknown> = {}) {
@@ -45,19 +50,6 @@ async function readRGBA(imagePath: string) {
     .raw()
     .toBuffer({ resolveWithObject: true });
   return { data, width: info.width, height: info.height };
-}
-
-function uniquePath(filePath: string): string {
-  if (!fs.existsSync(filePath)) return filePath;
-  const parsed = path.parse(filePath);
-  for (let n = 2; n < 1000; n++) {
-    const candidate = path.join(parsed.dir, `${parsed.name}-${n}${parsed.ext}`);
-    if (!fs.existsSync(candidate)) return candidate;
-  }
-  return path.join(
-    parsed.dir,
-    `${parsed.name}-${Date.now()}${parsed.ext}`,
-  );
 }
 
 async function writeCropped(
@@ -88,18 +80,43 @@ async function thumbDataUrl(
       .png()
       .toBuffer();
   } else {
-    const { data, width, height } = await readRGBA(imagePath);
-    const cropped = cropRGBA(data, width, height, selection, { padding });
-    if (!cropped || !cropped.width) {
+    const box = boundsOf(selection);
+    const meta = await sharp(imagePath, { limitInputPixels: false }).metadata();
+    const imgW = meta.width || 1;
+    const imgH = meta.height || 1;
+    if (!box) {
       buffer = Buffer.alloc(0);
     } else {
-      buffer = await sharp(Buffer.from(cropped.data), {
-        raw: { width: cropped.width, height: cropped.height, channels: 4 },
-        limitInputPixels: false,
-      })
-        .resize(160, 160, { fit: "inside" })
-        .png()
-        .toBuffer();
+      const left = Math.max(0, Math.min(imgW - 1, Math.floor(box.x)));
+      const top = Math.max(0, Math.min(imgH - 1, Math.floor(box.y)));
+      const width = Math.max(1, Math.min(imgW - left, Math.ceil(box.w)));
+      const height = Math.max(1, Math.min(imgH - top, Math.ceil(box.h)));
+      const fit = Math.min(1, 160 / width, 160 / height);
+      const tw = Math.max(1, Math.round(width * fit));
+      const th = Math.max(1, Math.round(height * fit));
+      const extracted = await sharp(imagePath, { limitInputPixels: false })
+        .extract({ left, top, width, height })
+        .resize(tw, th, { fit: "fill" })
+        .ensureAlpha()
+        .raw()
+        .toBuffer({ resolveWithObject: true });
+      const local = scaleSelection(translateSelection(selection, -left, -top), fit);
+      const cropped = cropRGBA(
+        extracted.data,
+        extracted.info.width,
+        extracted.info.height,
+        local,
+        { samples: 2, padding: 0 },
+      );
+      buffer =
+        cropped && cropped.width
+          ? await sharp(Buffer.from(cropped.data), {
+              raw: { width: cropped.width, height: cropped.height, channels: 4 },
+              limitInputPixels: false,
+            })
+              .png()
+              .toBuffer()
+          : Buffer.alloc(0);
     }
   }
   return `data:image/png;base64,${buffer.toString("base64")}`;
@@ -201,6 +218,7 @@ const registerCropStudio = () => {
       height: number;
       thumb: string;
       url: string;
+      dir: string;
     }[] = [];
     for (const filePath of result.filePaths) {
       const meta = await sharp(filePath, { limitInputPixels: false }).metadata();
@@ -212,6 +230,7 @@ const registerCropStudio = () => {
         height: meta.height || 0,
         thumb,
         url: pathToFileURL(filePath).href,
+        dir: path.dirname(filePath),
       });
     }
     return images;
@@ -232,14 +251,16 @@ const registerCropStudio = () => {
   });
 
   ipcMain.handle(CROP_COMMANDS.EXPORT, async (_event, payload: ExportJob) => {
+    await assertWritable(payload.outputDir);
     const ext =
       payload.format === "jpg" || payload.format === "jpeg"
         ? "jpg"
         : payload.format === "webp"
           ? "webp"
           : "png";
-    const name = buildExportName(payload.prefix || "asset_", payload.index || 1, ext);
-    const outFile = uniquePath(path.join(payload.outputDir, name));
+    const scale = Number(payload.scale) || 1;
+    const source = payload.sourcePath || payload.imagePath;
+    const outFile = allocateHdPath(payload.outputDir, source, scale, ext);
     sendProgress(`导出 ${name}`);
     const written = await writeCropped(
       payload.imagePath,
@@ -259,6 +280,7 @@ const registerCropStudio = () => {
     ) => {
       const written: string[] = [];
       const jobs = payload.jobs || [];
+      if (jobs[0]) await assertWritable(jobs[0].outputDir);
       for (let i = 0; i < jobs.length; i++) {
         if (stopped) break;
         const job = jobs[i];
@@ -273,8 +295,12 @@ const registerCropStudio = () => {
             : job.format === "webp"
               ? "webp"
               : "png";
-        const name = buildExportName(job.prefix || "asset_", job.index || i + 1, ext);
-        const outFile = uniquePath(path.join(job.outputDir, name));
+        const outFile = allocateHdPath(
+          job.outputDir,
+          job.sourcePath || job.imagePath,
+          Number(job.scale) || 1,
+          ext,
+        );
         written.push(
           await writeCropped(
             job.imagePath,
@@ -328,11 +354,14 @@ const registerCropStudio = () => {
 
   ipcMain.handle(CROP_COMMANDS.UPSCALE_IMAGE, async (_event, payload) => {
     const scale = String(payload.scale || "4");
-    const model = String(payload.model || "upscayl-standard-4x");
     const ext = payload.saveImageAs || "png";
-    const base = path.parse(payload.imagePath).name;
-    const name = `${base}_upscayl_${scale}x_${model}.${ext === "jpeg" ? "jpg" : ext}`;
-    const outFile = uniquePath(path.join(payload.outputDir, name));
+    await assertWritable(payload.outputDir);
+    const outFile = allocateHdPath(
+      payload.outputDir,
+      payload.imagePath,
+      Number(scale) || 1,
+      ext === "jpeg" ? "jpg" : ext,
+    );
     sendProgress("正在加载模型", { stage: "load", percent: null, indeterminate: true });
     setStopped(false);
     const metaIn = await sharp(payload.imagePath, { limitInputPixels: false }).metadata();
@@ -359,6 +388,7 @@ const registerCropStudio = () => {
     const jobs: ExportJob[] = payload.jobs || [];
     setStopped(false);
     const results: { path: string; name: string; width: number; height: number; thumb: string; url: string; sourceAssetId?: string }[] = [];
+    if (payload.outputDir) await assertWritable(payload.outputDir);
     const dir = await fs.promises.mkdtemp(path.join(os.tmpdir(), "upscayl-crop-assets-"));
     try {
       for (let i = 0; i < jobs.length; i++) {
@@ -375,14 +405,13 @@ const registerCropStudio = () => {
         await writeCropped(job.imagePath, job.selection, job.padding || 0, "png", croppedPath);
         const croppedMeta = await sharp(croppedPath, { limitInputPixels: false }).metadata();
         const scale = String(payload.scale || "4");
-        const model = String(payload.model || "upscayl-standard-4x");
         const ext = payload.saveImageAs || "png";
-        const name = buildExportName(
-          payload.prefix || "asset_",
-          job.index || i + 1,
+        const outFile = allocateHdPath(
+          payload.outputDir,
+          job.sourcePath || job.imagePath,
+          Number(scale) || 1,
           ext === "jpeg" ? "jpg" : ext,
-        ).replace(/\.(\w+)$/, `_upscayl_${scale}x_${model}.$1`);
-        const outFile = uniquePath(path.join(payload.outputDir, name));
+        );
         try {
           await upscaleOne({
             ...payload,

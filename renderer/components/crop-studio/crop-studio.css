@@ -1,3 +1,161 @@
+.crop-studio {
+  color-scheme: dark;
+  background: var(--cs-bg);
+  color: var(--cs-text);
+  --cs-bg: #141418;
+  --cs-text: #ececf1;
+  --cs-header: #1c1c22;
+  --cs-panel: #1a1a20;
+  --cs-border: #2c2c34;
+  --cs-line: #34343e;
+  --cs-menu-border: #3a3a44;
+  --cs-faint: #8d8d9a;
+  --cs-muted: #9a9aa8;
+  --cs-label: #9a9aa6;
+  --cs-subtle: #b7b7c2;
+  --cs-body: #c5c5d0;
+  --cs-icon: #d5d5de;
+  --cs-hover: #2a2a32;
+  --cs-row: #24242c;
+  --cs-selected: #2a3348;
+  --cs-accent: #4c8dff;
+  --cs-thumb: #111111;
+  --cs-danger: #f07178;
+  --cs-danger-text: #ffb4b4;
+  --cs-warn: #f0c674;
+  --cs-compare: #111118cc;
+  --cs-progress-border: #5b6170;
+  --cs-progress-bg: #12141c;
+  --cs-progress-text: #f4f4f8;
+  --cs-progress-sub: #d5d8e2;
+  --cs-progress-track: #3a4154;
+  --cs-progress-fill: #4c8dff;
+  --cs-progress-error: #ff5c5c;
+  --cs-field-bg: #121216;
+  --cs-field-border: #34343e;
+  --cs-field-text: #eeeef2;
+  --cs-action: #2a3344;
+  --cs-action-hover: #31405a;
+  --cs-scroll: #3c3c48;
+  --cs-risk-bg: #3a1214;
+  --cs-risk-text: #ffd7d7;
+  --cs-risk-icon: #ef4444;
+}
+
+.crop-studio[data-theme="white"] {
+  color-scheme: light;
+  --cs-bg: #f5f6f8;
+  --cs-text: #16161c;
+  --cs-header: #ffffff;
+  --cs-panel: #ffffff;
+  --cs-border: #d7d7e0;
+  --cs-line: #c8c8d2;
+  --cs-menu-border: #c8c8d2;
+  --cs-faint: #5c5c68;
+  --cs-muted: #3f3f4a;
+  --cs-label: #4a4a56;
+  --cs-subtle: #3a3a44;
+  --cs-body: #2a2a32;
+  --cs-icon: #2c2c34;
+  --cs-hover: #ececf2;
+  --cs-row: #f0f1f5;
+  --cs-selected: #d6e4ff;
+  --cs-thumb: #e8e8ee;
+  --cs-danger: #c42332;
+  --cs-danger-text: #9f1239;
+  --cs-warn: #8a5800;
+  --cs-compare: #ffffffee;
+  --cs-progress-border: #6d84ad;
+  --cs-progress-bg: #f7f9fc;
+  --cs-progress-text: #16161c;
+  --cs-progress-sub: #2c2c38;
+  --cs-progress-track: #d5dceb;
+  --cs-field-bg: #ffffff;
+  --cs-field-border: #b9b9c6;
+  --cs-field-text: #16161c;
+  --cs-action: #e4ecf8;
+  --cs-action-hover: #d2e0f6;
+  --cs-scroll: #b7b7c4;
+  --cs-risk-bg: #fff1f1;
+  --cs-risk-text: #7f1d1d;
+  --cs-risk-icon: #dc2626;
+}
+
+.crop-studio[data-theme="gray"] {
+  color-scheme: light;
+  --cs-bg: #d5d5dc;
+  --cs-text: #1a1a20;
+  --cs-header: #ececf1;
+  --cs-panel: #e4e4ea;
+  --cs-border: #c2c2cb;
+  --cs-line: #b4b4be;
+  --cs-menu-border: #b0b0ba;
+  --cs-faint: #4e4e5a;
+  --cs-muted: #33333d;
+  --cs-label: #3a3a46;
+  --cs-subtle: #2e2e38;
+  --cs-body: #24242c;
+  --cs-icon: #24242c;
+  --cs-hover: #d8d8e0;
+  --cs-row: #dadbe2;
+  --cs-selected: #c9d8f6;
+  --cs-thumb: #d0d0d8;
+  --cs-danger: #b91c2c;
+  --cs-danger-text: #881337;
+  --cs-warn: #7a4e00;
+  --cs-compare: #f4f4f8ee;
+  --cs-progress-border: #5f7398;
+  --cs-progress-bg: #f3f4f7;
+  --cs-progress-text: #1a1a20;
+  --cs-progress-sub: #2a2a34;
+  --cs-progress-track: #c5cedc;
+  --cs-field-bg: #f7f7f9;
+  --cs-field-border: #a9a9b6;
+  --cs-field-text: #1a1a20;
+  --cs-action: #d5deee;
+  --cs-action-hover: #c5d4ea;
+  --cs-scroll: #a3a3b0;
+  --cs-risk-bg: #fff1f1;
+  --cs-risk-text: #7f1d1d;
+  --cs-risk-icon: #dc2626;
+}
+
+.crop-studio .bg-border {
+  background-color: var(--cs-line);
+  border-color: var(--cs-border);
+}
+
+.crop-studio input[type="range"] {
+  accent-color: var(--cs-accent);
+}
+
+.crop-studio .cs-has-tip {
+  position: relative;
+}
+
+.crop-studio .cs-has-tip:hover::after,
+.crop-studio .cs-has-tip:focus-visible::after {
+  content: attr(data-tip);
+  position: absolute;
+  top: calc(100% + 6px);
+  left: 50%;
+  z-index: 70;
+  width: max-content;
+  max-width: 240px;
+  transform: translateX(-50%);
+  border: 1px solid var(--cs-menu-border);
+  border-radius: 6px;
+  background: var(--cs-header);
+  color: var(--cs-text);
+  padding: 4px 8px;
+  font-size: 11px;
+  line-height: 1.35;
+  white-space: normal;
+  text-align: left;
+  pointer-events: none;
+  box-shadow: 0 8px 18px rgba(0, 0, 0, 0.18);
+}
+
 .crop-checker {
   background-color: #141418;
   background-image:
@@ -15,18 +173,23 @@
 
 .crop-scroll {
   scrollbar-width: thin;
-  scrollbar-color: #3c3c48 transparent;
+  scrollbar-color: var(--cs-scroll) transparent;
 }
 
 .crop-field {
   width: 100%;
   border-radius: 6px;
-  border: 1px solid #34343e;
-  background: #121216;
-  color: #eeeef2;
+  border: 1px solid var(--cs-field-border);
+  background: var(--cs-field-bg);
+  color: var(--cs-field-text);
   padding: 6px 8px;
   font-size: 12px;
   outline: none;
+}
+
+.crop-field-inline {
+  width: auto;
+  padding: 2px 6px;
 }
 
 .crop-field:focus {
@@ -36,14 +199,15 @@
 .crop-action {
   width: 100%;
   border-radius: 8px;
-  background: #2a3344;
+  background: var(--cs-action);
+  color: var(--cs-text);
   padding: 8px 10px;
   text-align: left;
   font-size: 12px;
 }
 
 .crop-action:hover:not(:disabled) {
-  background: #31405a;
+  background: var(--cs-action-hover);
 }
 
 .crop-action:disabled {
@@ -58,8 +222,9 @@
   width: 220px;
   margin-top: 6px;
   border-radius: 6px;
-  background: #3a1214;
-  color: #ffd7d7;
+  border: 1px solid var(--cs-danger);
+  background: var(--cs-risk-bg);
+  color: var(--cs-risk-text);
   padding: 8px;
   font-size: 11px;
   line-height: 1.45;
@@ -68,6 +233,10 @@
 .risk-wrap:hover .risk-tip,
 .risk-wrap.force .risk-tip {
   display: block;
+}
+
+.risk-icon {
+  color: var(--cs-risk-icon);
 }
 
 .progress-indeterminate > div {

@@ -7,12 +7,12 @@ import {
   type CSSProperties,
 } from "react";
 import {
-  applySelectionOp,
   containsPoint,
   displayScale,
   ellipseFromDrag,
-  rasterizeSelection,
+  syncDisplayMask,
   ellipseHandlePoint,
+  type DisplayMask,
   fitView,
   handlePoint,
   imageOrigin,
@@ -38,6 +38,8 @@ export type StudioImage = {
   height: number;
   url: string;
   path?: string;
+  /** Folder that contained the file. Set on import so the output directory can follow it. */
+  dir?: string;
   thumb?: string;
   parentId?: string;
 };
@@ -123,6 +125,7 @@ export const EditorCanvas = forwardRef<
   const viewRef = useRef(view);
   viewRef.current = view;
   const dragRef = useRef<Drag | null>(null);
+  const displayRef = useRef<Map<string, DisplayMask>>(new Map());
   const [polygon, setPolygon] = useState<Point[]>([]);
   const [draft, setDraft] = useState<Selection | null>(null);
   const draftRef = useRef<Selection | null>(null);
@@ -177,6 +180,7 @@ export const EditorCanvas = forwardRef<
     }));
     setPolygon([]);
     setDraft(null);
+    displayRef.current.clear();
   }, [props.image?.id]);
 
   useEffect(() => {
@@ -195,10 +199,6 @@ export const EditorCanvas = forwardRef<
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.clearRect(0, 0, width, height);
     const drawSel = (sel: Selection, active: boolean) => {
-      if (sel.type === "compound") {
-        drawUnifiedSelection(ctx, sel, view, active);
-        return;
-      }
       ctx.beginPath();
       traceSelection(ctx, sel, view);
       ctx.fillStyle = active ? "rgba(76, 141, 255, 0.28)" : "rgba(76, 141, 255, 0.14)";
@@ -221,23 +221,27 @@ export const EditorCanvas = forwardRef<
         ctx.strokeRect(s.x - 4, s.y - 4, 8, 8);
       }
     };
+    const alive = new Set(props.assets.map((asset) => asset.id));
+    displayRef.current.forEach((_mask, key) => {
+      if (!alive.has(key)) displayRef.current.delete(key);
+    });
     for (const asset of props.assets) {
-      if (asset.id === props.activeAssetId) continue;
-      drawSel(asset.selection, false);
+      const active = asset.id === props.activeAssetId;
+      if (asset.selection.type === "compound") {
+        const next = syncDisplayMask(
+          displayRef.current.get(asset.id) ?? null,
+          asset.selection,
+        );
+        if (next) {
+          displayRef.current.set(asset.id, next);
+          drawDisplayMask(ctx, next, view, active);
+        }
+      } else {
+        displayRef.current.delete(asset.id);
+        drawSel(asset.selection, active);
+      }
     }
-    const active = props.assets.find((a) => a.id === props.activeAssetId);
-    const live =
-      draft &&
-      draft.type !== "compound" &&
-      active &&
-      props.selectMode !== "new"
-        ? applySelectionOp(active.selection, draft, props.selectMode)
-        : null;
-    if (live) drawSel(live, true);
-    else {
-      if (active) drawSel(active.selection, true);
-      if (draft) drawSel(draft, true);
-    }
+    if (draft) drawSel(draft, true);
     if (polygon.length) {
       ctx.beginPath();
       polygon.forEach((p, i) => {
@@ -562,14 +566,12 @@ const plusCursor =
 const minusCursor =
   "url(\"data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='24' height='24'><path d='M2 10h20v4H2z' fill='%23f07178'/></svg>\") 12 12, crosshair";
 
-function drawUnifiedSelection(
+function drawDisplayMask(
   ctx: CanvasRenderingContext2D,
-  sel: Selection,
+  grid: DisplayMask,
   view: ViewState,
   active: boolean,
 ) {
-  const grid = rasterizeSelection(sel, 220);
-  if (!grid) return;
   const canvas = document.createElement("canvas");
   canvas.width = grid.cols;
   canvas.height = grid.rows;
@@ -577,12 +579,24 @@ function drawUnifiedSelection(
   if (!gtx) return;
   const image = gtx.createImageData(grid.cols, grid.rows);
   const alpha = active ? 96 : 48;
-  for (let i = 0; i < grid.data.length; i++) {
-    const cov = grid.data[i] / 255;
-    image.data[i * 4] = 76;
-    image.data[i * 4 + 1] = 141;
-    image.data[i * 4 + 2] = 255;
-    image.data[i * 4 + 3] = Math.round(cov * alpha);
+  const filled = (x: number, y: number) =>
+    x >= 0 &&
+    y >= 0 &&
+    x < grid.cols &&
+    y < grid.rows &&
+    grid.data[y * grid.cols + x] >= 128;
+  for (let y = 0; y < grid.rows; y++) {
+    for (let x = 0; x < grid.cols; x++) {
+      const i = y * grid.cols + x;
+      const cov = grid.data[i] / 255;
+      const edge =
+        grid.data[i] >= 128 &&
+        !(filled(x - 1, y) && filled(x + 1, y) && filled(x, y - 1) && filled(x, y + 1));
+      image.data[i * 4] = edge ? 214 : 76;
+      image.data[i * 4 + 1] = edge ? 230 : 141;
+      image.data[i * 4 + 2] = 255;
+      image.data[i * 4 + 3] = edge ? 255 : Math.round(cov * alpha);
+    }
   }
   gtx.putImageData(image, 0, 0);
   const topLeft = imageToScreen(grid.originX, grid.originY, view);
@@ -591,34 +605,6 @@ function drawUnifiedSelection(
     grid.originY + grid.stepY * grid.rows,
     view,
   );
-  ctx.drawImage(
-    canvas,
-    topLeft.x,
-    topLeft.y,
-    bottomRight.x - topLeft.x,
-    bottomRight.y - topLeft.y,
-  );
-  const edge = gtx.createImageData(grid.cols, grid.rows);
-  const filledAt = (x: number, y: number) =>
-    x >= 0 &&
-    y >= 0 &&
-    x < grid.cols &&
-    y < grid.rows &&
-    grid.data[y * grid.cols + x] >= 128;
-  for (let y = 0; y < grid.rows; y++) {
-    for (let x = 0; x < grid.cols; x++) {
-      if (!filledAt(x, y)) continue;
-      if (filledAt(x - 1, y) && filledAt(x + 1, y) && filledAt(x, y - 1) && filledAt(x, y + 1)) {
-        continue;
-      }
-      const i = (y * grid.cols + x) * 4;
-      edge.data[i] = 214;
-      edge.data[i + 1] = 230;
-      edge.data[i + 2] = 255;
-      edge.data[i + 3] = 255;
-    }
-  }
-  gtx.putImageData(edge, 0, 0);
   ctx.drawImage(
     canvas,
     topLeft.x,

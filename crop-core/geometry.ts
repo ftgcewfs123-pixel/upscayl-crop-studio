@@ -63,6 +63,30 @@ export function ellipseFromDrag(
   };
 }
 
+export function scaleSelection(sel: Selection, factor: number): Selection {
+  if (factor === 1) return sel;
+  const s = (value: number) => value * factor;
+  if (sel.type === "rect") {
+    return { ...sel, x: s(sel.x), y: s(sel.y), w: s(sel.w), h: s(sel.h) };
+  }
+  if (sel.type === "ellipse") {
+    return { ...sel, cx: s(sel.cx), cy: s(sel.cy), rx: s(sel.rx), ry: s(sel.ry) };
+  }
+  if (sel.type === "polygon") {
+    return { ...sel, points: sel.points.map((p) => ({ x: s(p.x), y: s(p.y) })) };
+  }
+  if (sel.type === "compound") {
+    return {
+      ...sel,
+      parts: sel.parts.map((part) => ({
+        op: part.op,
+        shape: scaleSelection(part.shape, factor) as Exclude<Selection, { type: "compound" }>,
+      })),
+    };
+  }
+  return { ...sel, x: s(sel.x), y: s(sel.y), w: s(sel.w), h: s(sel.h) };
+}
+
 export function translateSelection(
   sel: Selection,
   dx: number,

@@ -34,6 +34,7 @@ export {
   rectFromAnchor,
   resizeEllipseHandle,
   resizeRectHandle,
+  scaleSelection,
   simplifyPolygon,
   translateSelection,
 } from "./geometry";
@@ -72,7 +73,14 @@ export {
 } from "./history";
 export type { History } from "./history";
 
-export { buildExportName, sanitizePrefix } from "./names";
+export { buildExportName, hdOutputName, pickHdFilename, sanitizePrefix } from "./names";
+export {
+  incrementalCoverage,
+  referenceCoverage,
+  stampShape,
+  syncDisplayMask,
+} from "./display-mask";
+export type { DisplayMask } from "./display-mask";
 export { countComponents, outlineContours, rasterizeCoverage, rasterizeSelection } from "./outline";
 export type { CoverageGrid } from "./outline";
 export { effectiveScale, outputSize, planScale } from "./scale-plan";

@@ -58,12 +58,17 @@ const zh = {
   zoom: "缩放",
   emptySel: "当前没有选中的素材",
   needDir: "请先选择输出目录",
+  notWritable: "输出目录不可写，请选择其他文件夹",
   needDesktop: "AI 放大需要桌面版里的 upscayl-bin（本机 Vulkan）。浏览器预览只能裁切和导出。",
   exported: "已导出",
   upscaled: "放大完成",
   splitDone: "已生成选区",
   original: "原图",
   child: "放大结果",
+  theme: "主题",
+  themeBlack: "黑色",
+  themeWhite: "白色",
+  themeGray: "浅灰色",
 };
 
 const en: typeof zh = {
@@ -124,12 +129,17 @@ const en: typeof zh = {
   zoom: "Zoom",
   emptySel: "No asset selected",
   needDir: "Choose an output folder first",
+  notWritable: "That output folder is not writable. Choose another folder.",
   needDesktop: "AI upscale needs the desktop upscayl-bin (local Vulkan). The browser preview can crop and export only.",
   exported: "Exported",
   upscaled: "Upscale finished",
   splitDone: "Selections created",
   original: "Original",
   child: "Upscaled",
+  theme: "Theme",
+  themeBlack: "Black",
+  themeWhite: "White",
+  themeGray: "Light gray",
 };
 
 export function t(lang: Lang) {

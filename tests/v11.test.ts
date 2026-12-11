@@ -242,7 +242,7 @@ test("build identity and icon sizes", () => {
   assert.equal(pkg.productName, "TuRui Studio");
   assert.equal(pkg.build.appId, "org.turui.studio");
   assert.equal(pkg.build.win.executableName, "TuRuiStudio");
-  assert.equal(pkg.version, "1.1.1");
+  assert.equal(pkg.version, "1.1.2");
   const ico = fs.readFileSync(path.join(__dirname, "..", "build", "icon.ico"));
   assert.equal(ico.readUInt16LE(2), 1);
   const count = ico.readUInt16LE(4);
