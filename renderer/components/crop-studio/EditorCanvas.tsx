@@ -10,7 +10,7 @@ import {
   containsPoint,
   displayScale,
   ellipseFromDrag,
-  syncDisplayMask,
+  cachedDisplayMask,
   ellipseHandlePoint,
   type DisplayMask,
   fitView,
@@ -126,6 +126,7 @@ export const EditorCanvas = forwardRef<
   viewRef.current = view;
   const dragRef = useRef<Drag | null>(null);
   const displayRef = useRef<Map<string, DisplayMask>>(new Map());
+  const maskCacheRef = useRef<Map<string, DisplayMask>>(new Map());
   const [polygon, setPolygon] = useState<Point[]>([]);
   const [draft, setDraft] = useState<Selection | null>(null);
   const draftRef = useRef<Selection | null>(null);
@@ -181,6 +182,7 @@ export const EditorCanvas = forwardRef<
     setPolygon([]);
     setDraft(null);
     displayRef.current.clear();
+    maskCacheRef.current.clear();
   }, [props.image?.id]);
 
   useEffect(() => {
@@ -190,8 +192,12 @@ export const EditorCanvas = forwardRef<
     const dpr = window.devicePixelRatio || 1;
     const width = Math.max(1, view.canvasWidth);
     const height = Math.max(1, view.canvasHeight);
-    canvas.width = Math.round(width * dpr);
-    canvas.height = Math.round(height * dpr);
+    const bitmapW = Math.round(width * dpr);
+    const bitmapH = Math.round(height * dpr);
+    if (canvas.width !== bitmapW || canvas.height !== bitmapH) {
+      canvas.width = bitmapW;
+      canvas.height = bitmapH;
+    }
     canvas.style.width = width + "px";
     canvas.style.height = height + "px";
     const ctx = canvas.getContext("2d");
@@ -228,7 +234,9 @@ export const EditorCanvas = forwardRef<
     for (const asset of props.assets) {
       const active = asset.id === props.activeAssetId;
       if (asset.selection.type === "compound") {
-        const next = syncDisplayMask(
+        const next = cachedDisplayMask(
+          maskCacheRef.current,
+          asset.id,
           displayRef.current.get(asset.id) ?? null,
           asset.selection,
         );

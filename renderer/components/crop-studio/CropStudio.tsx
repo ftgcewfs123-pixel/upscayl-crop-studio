@@ -16,8 +16,10 @@ import {
   scaleSelection,
   translateSelection,
   historyInit,
+  acceptThumbUpdate,
   historyPush,
   historyRedo,
+  historyShortcut,
   historyUndo,
   type History,
   type Selection,
@@ -62,6 +64,29 @@ function hasElectron() {
 function parentDir(filePath: string): string {
   const slash = Math.max(filePath.lastIndexOf("/"), filePath.lastIndexOf("\\"));
   return slash > 0 ? filePath.slice(0, slash) : filePath;
+}
+
+function selectionKey(selection: Selection): string {
+  return JSON.stringify(selection);
+}
+
+function thumbStorageKey(id: string, selection: Selection): string {
+  return id + "\n" + selectionKey(selection);
+}
+
+function stripSnap(snap: Snap): Snap {
+  let changed = false;
+  const assets = snap.assets.map((asset) => {
+    if (!asset.thumb) return asset;
+    changed = true;
+    return {
+      id: asset.id,
+      sourceId: asset.sourceId,
+      name: asset.name,
+      selection: asset.selection,
+    };
+  });
+  return changed ? { assets, activeAssetId: snap.activeAssetId } : snap;
 }
 
 async function sourceThumb(url: string, width: number, height: number) {
@@ -164,6 +189,7 @@ export default function CropStudio() {
   );
   const historyRef = useRef(history);
   historyRef.current = history;
+  const historyStep = useRef<(kind: "undo" | "redo") => void>(() => undefined);
   const dragOrigin = useRef<Snap | null>(null);
   const [tool, setTool] = useState<Tool>("rect");
   const [spaceDown, setSpaceDown] = useState(false);
@@ -375,15 +401,10 @@ export default function CropStudio() {
         return;
       }
       if (event.type !== "keydown" || typing) return;
-      const meta = event.ctrlKey || event.metaKey;
-      if (meta && event.key.toLowerCase() === "z") {
+      const command = historyShortcut(event);
+      if (command) {
         event.preventDefault();
-        setHistory((h) => (event.shiftKey ? historyRedo(h) : historyUndo(h)));
-        return;
-      }
-      if (meta && event.key.toLowerCase() === "y") {
-        event.preventDefault();
-        setHistory((h) => historyRedo(h));
+        historyStep.current(command);
         return;
       }
       if (tool === "polygon" && event.key === "Backspace") {
@@ -410,18 +431,30 @@ export default function CropStudio() {
 
   const thumbTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const thumbPending = useRef<Map<string, StudioAsset>>(new Map());
+  const thumbEpoch = useRef(0);
+  const [thumbs, setThumbs] = useState<Record<string, string>>({});
+  historyStep.current = (kind) => {
+    thumbEpoch.current += 1;
+    if (thumbTimer.current) {
+      clearTimeout(thumbTimer.current);
+      thumbTimer.current = null;
+    }
+    thumbPending.current.clear();
+    setHistory((h) => (kind === "undo" ? historyUndo(h) : historyRedo(h)));
+  };
   function refreshThumb(asset: StudioAsset) {
     thumbPending.current.set(asset.id, asset);
     if (thumbTimer.current) clearTimeout(thumbTimer.current);
     thumbTimer.current = setTimeout(() => {
+      const epoch = thumbEpoch.current;
       const batch = Array.from(thumbPending.current.values());
       thumbPending.current.clear();
       batch.forEach((item) => {
-        void refreshThumbNow(item);
+        void refreshThumbNow(item, epoch, selectionKey(item.selection));
       });
     }, 280);
   }
-  async function refreshThumbNow(asset: StudioAsset) {
+  async function refreshThumbNow(asset: StudioAsset, epoch: number, key: string) {
     const source = images.find((item) => item.id === asset.sourceId);
     if (!source) return;
     const run = async () => {
@@ -440,15 +473,15 @@ export default function CropStudio() {
                 asset.selection,
               );
         if (!thumb) return;
-        setHistory((h) => ({
-          ...h,
-          present: {
-            ...h.present,
-            assets: h.present.assets.map((item) =>
-              item.id === asset.id ? { ...item, thumb } : item,
-            ),
-          },
-        }));
+        const live = historyRef.current.present.assets.find((item) => item.id === asset.id);
+        if (
+          !live ||
+          !acceptThumbUpdate(epoch, thumbEpoch.current, key, selectionKey(live.selection))
+        ) {
+          return;
+        }
+        const stored = thumbStorageKey(asset.id, live.selection);
+        setThumbs((prev) => (prev[stored] === thumb ? prev : { ...prev, [stored]: thumb }));
       } catch {
         /* thumbnail is optional */
       }
@@ -462,7 +495,10 @@ export default function CropStudio() {
       const assetsNext = h.present.assets.filter(
         (asset) => asset.id !== h.present.activeAssetId,
       );
-      return historyPush(h, { assets: assetsNext, activeAssetId: null });
+      return historyPush(
+        { ...h, present: stripSnap(h.present) },
+        stripSnap({ assets: assetsNext, activeAssetId: null }),
+      );
     });
   }
 
@@ -765,10 +801,13 @@ export default function CropStudio() {
         selection,
       }));
       setHistory((h) =>
-        historyPush(h, {
-          assets: [...h.present.assets, ...created],
-          activeAssetId: created[0].id,
-        }),
+        historyPush(
+          { ...h, present: stripSnap(h.present) },
+          stripSnap({
+            assets: [...h.present.assets, ...created],
+            activeAssetId: created[0].id,
+          }),
+        ),
       );
       created.forEach((asset) => refreshThumb(asset));
       setStatus(`${s.splitDone} ${created.length}`);
@@ -872,7 +911,7 @@ export default function CropStudio() {
           active={false}
           title={s.undo}
           disabled={!canUndo(history)}
-          onClick={() => setHistory((h) => historyUndo(h))}
+          onClick={() => historyStep.current("undo")}
         >
           <UndoIcon />
         </ToolButton>
@@ -880,7 +919,7 @@ export default function CropStudio() {
           active={false}
           title={s.redo}
           disabled={!canRedo(history)}
-          onClick={() => setHistory((h) => historyRedo(h))}
+          onClick={() => historyStep.current("redo")}
         >
           <RedoIcon />
         </ToolButton>
@@ -1059,10 +1098,10 @@ export default function CropStudio() {
                         }))
                       }
                     >
-                      {asset.thumb ? (
+                      {thumbs[thumbStorageKey(asset.id, asset.selection)] ? (
                         <img
                           alt=""
-                          src={asset.thumb}
+                          src={thumbs[thumbStorageKey(asset.id, asset.selection)]}
                           className="h-10 w-10 rounded bg-[var(--cs-thumb)] object-contain"
                         />
                       ) : (
@@ -1074,13 +1113,16 @@ export default function CropStudio() {
                       className="text-[11px] text-[var(--cs-danger)]"
                       onClick={() =>
                         setHistory((h) =>
-                          historyPush(h, {
-                            assets: h.present.assets.filter((item) => item.id !== asset.id),
-                            activeAssetId:
-                              h.present.activeAssetId === asset.id
-                                ? null
-                                : h.present.activeAssetId,
-                          }),
+                          historyPush(
+                            { ...h, present: stripSnap(h.present) },
+                            stripSnap({
+                              assets: h.present.assets.filter((item) => item.id !== asset.id),
+                              activeAssetId:
+                                h.present.activeAssetId === asset.id
+                                  ? null
+                                  : h.present.activeAssetId,
+                            }),
+                          ),
                         )
                       }
                     >
@@ -1144,7 +1186,10 @@ export default function CropStudio() {
                     ) {
                       return h;
                     }
-                    return historyPush({ ...h, present: start }, h.present);
+                    return historyPush(
+                      { ...h, present: stripSnap(start) },
+                      stripSnap(h.present),
+                    );
                   });
                   if (changed) refreshThumb(changed);
                 }}
@@ -1157,10 +1202,15 @@ export default function CropStudio() {
                     const next = applySelectionOp(current.selection, selection, mode);
                     const updated = { ...current, selection: next, thumb: undefined };
                     setHistory((h) =>
-                      historyPush(h, {
-                        assets: h.present.assets.map((asset) => (asset.id === current.id ? updated : asset)),
-                        activeAssetId: current.id,
-                      }),
+                      historyPush(
+                        { ...h, present: stripSnap(h.present) },
+                        stripSnap({
+                          assets: h.present.assets.map((asset) =>
+                            asset.id === current.id ? updated : asset,
+                          ),
+                          activeAssetId: current.id,
+                        }),
+                      ),
                     );
                     refreshThumb(updated);
                     return;
@@ -1173,10 +1223,13 @@ export default function CropStudio() {
                     selection,
                   };
                   setHistory((h) =>
-                    historyPush(h, {
-                      assets: [...h.present.assets, asset],
-                      activeAssetId: id,
-                    }),
+                    historyPush(
+                      { ...h, present: stripSnap(h.present) },
+                      stripSnap({
+                        assets: [...h.present.assets, asset],
+                        activeAssetId: id,
+                      }),
+                    ),
                   );
                   refreshThumb(asset);
                 }}
@@ -1445,7 +1498,7 @@ export default function CropStudio() {
               <img src="./icon.png" alt="" className="h-12 w-12 rounded-lg" />
               <div>
                 <p className="text-base font-semibold">图锐高清工作台</p>
-                <p className="text-[12px] text-[var(--cs-muted)]">TuRui Studio 1.1.2</p>
+                <p className="text-[12px] text-[var(--cs-muted)]">TuRui Studio 1.1.3</p>
               </div>
             </div>
             <p>本程序基于 Upscayl v2.15.1 修改，遵循 AGPL-3.0。上游：https://github.com/upscayl/upscayl</p>

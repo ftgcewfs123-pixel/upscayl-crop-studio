@@ -50,3 +50,27 @@ export function canUndo<T>(history: History<T>): boolean {
 export function canRedo<T>(history: History<T>): boolean {
   return history.future.length > 0;
 }
+
+/** Ctrl+Z undoes. Ctrl+Shift+Z and Ctrl+Y redo. */
+export function historyShortcut(input: {
+  key: string;
+  ctrlKey?: boolean;
+  metaKey?: boolean;
+  shiftKey?: boolean;
+}): "undo" | "redo" | null {
+  if (!(input.ctrlKey || input.metaKey)) return null;
+  const key = input.key.toLowerCase();
+  if (key === "y") return "redo";
+  if (key === "z") return input.shiftKey ? "redo" : "undo";
+  return null;
+}
+
+/** A finished thumbnail may update the list only if that selection is still current. */
+export function acceptThumbUpdate(
+  epoch: number,
+  currentEpoch: number,
+  selectionKey: string,
+  liveKey: string,
+): boolean {
+  return epoch === currentEpoch && selectionKey === liveKey;
+}

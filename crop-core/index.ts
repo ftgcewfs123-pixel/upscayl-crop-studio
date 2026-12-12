@@ -64,17 +64,20 @@ export { bleedRgb } from "./bleed";
 export { hasPartialAlpha, recombineStraightAlpha } from "./alpha";
 
 export {
+  acceptThumbUpdate,
   canRedo,
   canUndo,
   historyInit,
   historyPush,
   historyRedo,
+  historyShortcut,
   historyUndo,
 } from "./history";
 export type { History } from "./history";
 
 export { buildExportName, hdOutputName, pickHdFilename, sanitizePrefix } from "./names";
 export {
+  cachedDisplayMask,
   incrementalCoverage,
   referenceCoverage,
   stampShape,

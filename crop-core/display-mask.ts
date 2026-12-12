@@ -112,7 +112,7 @@ function resample(prev: DisplayMask, next: DisplayMask): void {
 
 /**
  * Keep the previous display mask and stamp only the newest shape.
- * A full rebuild happens for undo or the first compound selection.
+ * Going backwards (undo) is not a stamp: callers should reuse a cached mask.
  */
 export function syncDisplayMask(
   prev: DisplayMask | null,
@@ -188,6 +188,60 @@ export function incrementalCoverage(
     if (value <= 0) mask[i] = 0;
     else if (value >= 1) mask[i] = 255;
     else mask[i] = Math.round(value * 255);
+  }
+  return mask;
+}
+
+const MASK_CACHE_LIMIT = 64;
+const MASK_CACHE_BYTES = 32 * 1024 * 1024;
+
+function cloneMask(mask: DisplayMask): DisplayMask {
+  return {
+    data: new Uint8Array(mask.data),
+    cols: mask.cols,
+    rows: mask.rows,
+    originX: mask.originX,
+    originY: mask.originY,
+    stepX: mask.stepX,
+    stepY: mask.stepY,
+    partCount: mask.partCount,
+    key: mask.key,
+  };
+}
+
+/**
+ * Display mask for this asset and selection.
+ * A repeated selection, including undo and redo, returns the cached grid.
+ * The previous grid is copied before a new stamp so the cached one stays intact.
+ */
+export function cachedDisplayMask(
+  cache: Map<string, DisplayMask>,
+  assetId: string,
+  prev: DisplayMask | null,
+  selection: Selection,
+): DisplayMask | null {
+  if (selection.type !== "compound") return null;
+  const key = assetId + "\n" + JSON.stringify(selection);
+  const hit = cache.get(key);
+  if (hit) {
+    cache.delete(key);
+    cache.set(key, hit);
+    return hit;
+  }
+  const base = prev ? cloneMask(prev) : null;
+  const mask = syncDisplayMask(base, selection);
+  if (!mask) return null;
+  cache.set(key, mask);
+  let bytes = 0;
+  cache.forEach((item) => {
+    bytes += item.data.byteLength;
+  });
+  while (cache.size > MASK_CACHE_LIMIT || (cache.size > 1 && bytes > MASK_CACHE_BYTES)) {
+    const oldest = cache.keys().next().value as string | undefined;
+    if (!oldest || oldest === key) break;
+    const dropped = cache.get(oldest);
+    cache.delete(oldest);
+    if (dropped) bytes -= dropped.data.byteLength;
   }
   return mask;
 }
